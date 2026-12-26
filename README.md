@@ -90,7 +90,8 @@ US, PAL, and Japanese retail discs and with both demos:
 
 - PAL: shop gallery and monkey stages in all five languages; 115 cutscene audio
   tracks (23 cutscenes in five languages) and their 115 caption files; the same
-  522 monkeys and 56 cutscene models as US retail.
+  522 monkeys and 56 cutscene models as US retail. The PAL beta has the same
+  asset archive.
 - Japanese retail: the same collections and models as US retail, with 144 shop
   gallery pictures, 23 captioned cutscenes, and three kanji fonts.
 - Japanese demo: 210 shop gallery entries, many of them developer placeholders;
