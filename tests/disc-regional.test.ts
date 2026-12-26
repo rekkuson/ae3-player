@@ -352,7 +352,7 @@ async function imageCatalogFor(texture: ImageTexture,
                                bytes: Uint8Array,
                                sourceKey = "disc"): Promise<ImageCatalog> {
     return {
-        v: 5,
+        v: 6,
         sourceKey,
         storage: "containers",
         textures: [texture],

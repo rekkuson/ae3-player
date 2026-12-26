@@ -46,7 +46,7 @@ export interface ImageCatalogIssue {
 export type ImageCatalogSkippedMember = ImageScanSkippedMember;
 
 export interface ImageCatalog {
-    readonly v: 5;
+    readonly v: 6;
     readonly sourceKey: string;
     readonly storage: "containers";
     readonly textures: readonly ImageTexture[];
@@ -250,7 +250,7 @@ function imageMemberKey(entryOffset: number, memberIndex: number): string {
 function isImageCatalog(value: unknown, expectedSourceKey: string): value is ImageCatalog {
     if (value === null || typeof value !== "object") return false;
     const catalog = value as Record<string, unknown>;
-    if (catalog.v !== 5
+    if (catalog.v !== 6
             || catalog.sourceKey !== expectedSourceKey
             || catalog.storage !== "containers"
             || !Array.isArray(catalog.textures)
@@ -463,7 +463,7 @@ export class ImageStore {
             reason: technicalReason(issue.reason),
         }));
         const catalog: ImageCatalog = {
-            v: 5,
+            v: 6,
             sourceKey: this.cacheKey,
             storage: "containers",
             textures: scan.textures,

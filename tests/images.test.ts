@@ -18,7 +18,7 @@ import type { OpfsCache } from "../src/vendor/extract/opfs.ts";
 import type { Vfi, VfiEntry } from "../src/vendor/extract/vfi.ts";
 
 const catalog: ImageCatalog = {
-    v: 5,
+    v: 6,
     sourceKey: "disc",
     storage: "containers",
     textures: [
