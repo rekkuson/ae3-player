@@ -12,6 +12,7 @@ import {
     type ExtrasItem,
     type ExtrasStore,
 } from "./extras.ts";
+import { plainText, rubyNodes } from "./ruby.ts";
 import {
     StagePreviewDecodeCancelledError,
     StagePreviewDecoder,
@@ -35,6 +36,12 @@ function element<K extends keyof HTMLElementTagNameMap>(
     const node = document.createElement(tag);
     node.textContent = text;
     node.className = className;
+    return node;
+}
+
+function rubyElement(tag: "span" | "h3" | "p", text: string): HTMLElement {
+    const node = element(tag);
+    node.append(...rubyNodes(text));
     return node;
 }
 
@@ -374,7 +381,8 @@ export class ExtrasBrowser {
         this.#visible = items.filter(item =>
             [item.name, item.title, item.caption, ...item.sources,
              ...item.tracks[this.#trackIndex(item)]?.cues.map(cue => cue.text) ?? []]
-                .some(text => text?.toLowerCase().includes(query)))
+                .some(text => text && [text, plainText(text)].some(form =>
+                    form.toLowerCase().includes(query))))
             .sort(this.#collection.gameOrder ? () => 0 : (left, right) =>
                 (this.#ascending ? 1 : -1) * COLLATOR.compare(left.name, right.name));
         if (this.#collection.gameOrder && !this.#ascending) this.#visible.reverse();
@@ -392,7 +400,7 @@ export class ExtrasBrowser {
                 : `${item.width}×${item.height}`;
             button.title = `${item.sources[0]} · ${size}`;
             const label = element("span", "", "image-row-copy");
-            label.append(element("strong", item.title ?? item.name),
+            label.append(element("strong", item.title ? plainText(item.title) : item.name),
                          element("small", view === "grid" ? size : item.sources[0]));
             if (view === "grid") {
                 const thumbnail = element("canvas", "", "image-thumbnail");
@@ -468,7 +476,7 @@ export class ExtrasBrowser {
                     const button = element("button");
                     button.type = "button";
                     button.dataset.start = String(cue.start);
-                    button.append(element("time", clock(cue.start)), element("span", cue.text));
+                    button.append(element("time", clock(cue.start)), rubyElement("span", cue.text));
                     row.append(button);
                     return row;
                 }));
@@ -499,8 +507,8 @@ export class ExtrasBrowser {
 
     #renderInspector(item: ExtrasItem, details: [string, string][]): void {
         const nodes: HTMLElement[] = [];
-        if (item.title) nodes.push(element("h3", item.title));
-        if (item.caption) nodes.push(element("p", item.caption));
+        if (item.title) nodes.push(rubyElement("h3", item.title));
+        if (item.caption) nodes.push(rubyElement("p", item.caption));
         const facts = element("dl");
         const rows: [string, string][] = [["Name", item.name], ...details];
         rows.push([item.sources.length > 1 ? `Found in ${item.sources.length} places` : "Source",
