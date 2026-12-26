@@ -8,31 +8,37 @@ import {
     readModelPackage,
     scanModelAssets,
     unpackPck,
-    type ModelAsset,
     type PckMember,
     type Vfi,
 } from "./vendor/extract/index.ts";
+import {
+    isModelGroupKey,
+    modelContainerKey,
+    packModelGroup,
+    readModelGroup,
+    scanModelGroups,
+    unpackModelGroup,
+    type ModelEntry,
+    type ModelPackage,
+} from "./model-groups.ts";
+
+export type { ModelEntry, ModelPackage };
 
 const META = "model_meta.json";
 const PACKAGE_CACHE_LIMIT = 3;
-const MODEL_ASSET_ID = /^[0-9a-f]{8}-(?:direct|[0-9]+)$/;
+const MODEL_ASSET_ID = /^[0-9a-f]{8}(?:-g[0-9]+)?-(?:direct|[0-9]+)$/;
 
 export interface ModelCatalog {
-    v: 2;
-    assets: ModelAsset[];
+    v: 3;
+    assets: ModelEntry[];
 }
 
 export type ModelProgress = (done: number, total: number, path: string) => void;
 
-export interface ModelPackage {
-    data: Uint8Array;
-    members: PckMember[];
-}
-
 function isModelCatalog(value: unknown): value is ModelCatalog {
     if (!value || typeof value !== "object") return false;
     const catalog = value as Partial<ModelCatalog>;
-    if (catalog.v !== 2 || !Array.isArray(catalog.assets)) return false;
+    if (catalog.v !== 3 || !Array.isArray(catalog.assets)) return false;
     const ids = new Set<string>();
     const containers = new Map<string, string>();
     for (const asset of catalog.assets) {
@@ -48,11 +54,14 @@ function isModelCatalog(value: unknown): value is ModelCatalog {
             if (asset.memberName !== null) return false;
         } else if (!Number.isSafeInteger(asset.memberIndex) || asset.memberIndex < 0
                    || typeof asset.memberName !== "string") return false;
-        if (asset.id.slice(9) !== String(asset.memberIndex ?? "direct")
+        if (asset.id !== `${modelContainerKey(asset.id)}-${asset.memberIndex ?? "direct"}`
             || ids.has(asset.id)) return false;
         if (asset.kind === "model" && (!Array.isArray(asset.boneNames)
             || asset.boneNames.some(name => typeof name !== "string"))) return false;
-        const container = asset.id.slice(0, 8);
+        if (asset.parts !== undefined && (!Array.isArray(asset.parts)
+            || asset.parts[0] !== asset.memberIndex
+            || asset.parts.some(part => !Number.isSafeInteger(part) || part < 0))) return false;
+        const container = modelContainerKey(asset.id);
         const source = containers.get(container);
         if (source !== undefined && source !== asset.sourcePath) return false;
         containers.set(container, asset.sourcePath);
@@ -132,8 +141,11 @@ export class ModelStore {
     async extract(progress?: ModelProgress): Promise<ModelCatalog> {
         if (!this.vfi) throw new Error("no ISO attached -- choose your disc image first");
         const catalog: ModelCatalog = {
-            v: 2,
-            assets: await scanModelAssets(this.vfi, { progress }),
+            v: 3,
+            assets: [
+                ...await scanModelAssets(this.vfi, { progress }),
+                ...await scanModelGroups(this.vfi, progress),
+            ],
         };
         if (this.cache) {
             const metadata = new TextEncoder().encode(JSON.stringify(catalog));
@@ -148,8 +160,8 @@ export class ModelStore {
         return catalog;
     }
 
-    private packageKey(asset: ModelAsset): string {
-        return asset.id.slice(0, 8);
+    private packageKey(asset: ModelEntry): string {
+        return modelContainerKey(asset.id);
     }
 
     private rememberPackage(key: string, value: Promise<ModelPackage | null>): void {
@@ -161,17 +173,18 @@ export class ModelStore {
         }
     }
 
-    private async cachedPackage(asset: ModelAsset): Promise<ModelPackage | null> {
+    private async cachedPackage(asset: ModelEntry): Promise<ModelPackage | null> {
         if (!this.cache) return null;
         const key = this.packageKey(asset);
         const raw = await this.cache.read(`model-container/${key}.bin`);
         if (!raw) return null;
+        if (isModelGroupKey(key)) return unpackModelGroup(raw);
         const members = unpackPck(raw);
         if (members) return { data: raw, members };
         return asset.memberIndex === null ? { data: raw, members: [] } : null;
     }
 
-    async package(asset: ModelAsset): Promise<ModelPackage | null> {
+    async package(asset: ModelEntry): Promise<ModelPackage | null> {
         const key = this.packageKey(asset);
         const existing = this.packageCache.get(key);
         if (existing) {
@@ -182,10 +195,13 @@ export class ModelStore {
             const cached = await this.cachedPackage(asset);
             if (cached) return cached;
             if (!this.vfi) return null;
-            const loaded = await readModelPackage(this.vfi, asset);
+            const loaded = isModelGroupKey(key)
+                ? await readModelGroup(this.vfi, key)
+                : await readModelPackage(this.vfi, asset);
             if (this.cache) {
                 try {
-                    await this.cache.write(`model-container/${key}.bin`, loaded.data);
+                    await this.cache.write(`model-container/${key}.bin`,
+                        isModelGroupKey(key) ? packModelGroup(loaded) : loaded.data);
                 } catch (error) {
                     console.warn("OPFS failed; this model remains available from the ISO", error);
                 }
@@ -203,7 +219,7 @@ export class ModelStore {
         }
     }
 
-    async read(asset: ModelAsset): Promise<Uint8Array | null> {
+    async read(asset: ModelEntry): Promise<Uint8Array | null> {
         const source = await this.package(asset);
         if (source) {
             if (asset.memberIndex === null) return source.data;
@@ -216,7 +232,7 @@ export class ModelStore {
     }
 }
 
-export function modelAssetStem(asset: ModelAsset): string {
+export function modelAssetStem(asset: ModelEntry): string {
     return asset.fileName.replace(/\.(?:i3d|i3m|i3c)$/i, "");
 }
 

@@ -12,15 +12,17 @@ import {
     type DecodedCollision,
     type DecodedMaterialState,
     type DecodedModel,
-    type ModelAsset,
     type ModelAssetKind,
 } from "./vendor/extract/index.ts";
 import { download } from "./export.ts";
+import { storeZip } from "./zip.ts";
+import { isModelGroupKey, modelContainerKey } from "./model-groups.ts";
 import {
     isTim2Member,
     modelAssetStem,
     modelMemberStem,
     type ModelCatalog,
+    type ModelEntry,
     type ModelPackage,
     type ModelStore,
 } from "./models.ts";
@@ -36,8 +38,10 @@ const KIND_LABEL: Record<ModelAssetKind, string> = {
 interface LoadedScene {
     root: THREE.Group;
     clips: THREE.AnimationClip[];
-    clipAssets: ModelAsset[];
-    model: DecodedModel | null;
+    clipAssets: ModelEntry[];
+    /** One entry, or every part of an assembled model. */
+    models: DecodedModel[];
+    partNames?: string[];
     collision: DecodedCollision | null;
     animation: DecodedAnimation | null;
     textureNames: string[];
@@ -108,15 +112,18 @@ function disposeObject(root: THREE.Object3D): void {
     for (const material of materials) material.dispose();
 }
 
+/** Tracks address bones by UUID: the parts of an assembled model each have their
+ *  own skeleton with the same bone names and slightly different rest poses. */
 function clipFrom(animation: DecodedAnimation, name: string,
-                  boneNames: ReadonlySet<string>): THREE.AnimationClip {
+                  bones: readonly THREE.Bone[]): THREE.AnimationClip {
     const tracks = animation.tracks
-        .filter(track => boneNames.has(track.name) && track.times.length > 0
+        .filter(track => track.times.length > 0
             && track.rotations.length === track.times.length * 4)
-        .map(track => new THREE.QuaternionKeyframeTrack(
-            `${track.name}.quaternion`, track.times, track.rotations,
-            THREE.InterpolateLinear,
-        ));
+        .flatMap(track => bones.filter(bone => bone.name === track.name)
+            .map(bone => new THREE.QuaternionKeyframeTrack(
+                `${bone.uuid}.quaternion`, track.times, track.rotations,
+                THREE.InterpolateLinear,
+            )));
     return new THREE.AnimationClip(name, animation.duration, tracks);
 }
 
@@ -201,6 +208,7 @@ function materialFor(state: DecodedMaterialState, packageData: ModelPackage | nu
 
 function buildModel(decoded: DecodedModel, packageData: ModelPackage | null): {
     root: THREE.Group;
+    bones: THREE.Bone[];
     textureNames: string[];
 } {
     const root = new THREE.Group();
@@ -262,7 +270,35 @@ function buildModel(decoded: DecodedModel, packageData: ModelPackage | null): {
         root.add(mesh);
     }
     root.updateMatrixWorld(true);
-    return { root, textureNames: [...new Set(textureNames)] };
+    return { root, bones, textureNames: [...new Set(textureNames)] };
+}
+
+function decodeModels(asset: ModelEntry, bytes: Uint8Array,
+                      packageData: ModelPackage | null): DecodedModel[] {
+    if (!asset.parts) return [decodeI3dModel(bytes, asset.fileName)];
+    return asset.parts.map(index => {
+        const member = packageData?.members[index];
+        if (!packageData || !member) throw new Error(`model part ${index} is missing`);
+        return decodeI3dModel(memberBytes(packageData.data, member), member.name);
+    });
+}
+
+function buildModels(models: readonly DecodedModel[],
+                     packageData: ModelPackage | null): ReturnType<typeof buildModel> {
+    const built = models.map(model => buildModel(model, packageData));
+    if (built.length === 1) return built[0]!;
+    const root = new THREE.Group();
+    root.name = "I3D_ASSEMBLY";
+    for (const part of built) root.add(part.root);
+    return {
+        root,
+        bones: built.flatMap(part => part.bones),
+        textureNames: [...new Set(built.flatMap(part => part.textureNames))],
+    };
+}
+
+function modelBoneNames(models: readonly DecodedModel[]): string[] {
+    return [...new Set(models.flatMap(model => model.bones.map(bone => bone.name)))];
 }
 
 function buildCollision(decoded: DecodedCollision): THREE.Group {
@@ -289,9 +325,9 @@ function buildCollision(decoded: DecodedCollision): THREE.Group {
 export class ModelBrowser {
     private store: ModelStore | null = null;
     private catalog: ModelCatalog | null = null;
-    private assets: ModelAsset[] = [];
-    private filtered: ModelAsset[] = [];
-    private selected: ModelAsset | null = null;
+    private assets: ModelEntry[] = [];
+    private filtered: ModelEntry[] = [];
+    private selected: ModelEntry | null = null;
     private selectedBytes: Uint8Array | null = null;
     private visible = LIST_PAGE;
     private loadToken = 0;
@@ -436,7 +472,7 @@ export class ModelBrowser {
             const file = (event.currentTarget as HTMLInputElement).files?.[0];
             if (file) void this.attachAndExtract(file);
         });
-        element<HTMLButtonElement>("model-export-source").addEventListener("click", () => this.exportSource());
+        element<HTMLButtonElement>("model-export-source").addEventListener("click", () => void this.exportSource());
         element<HTMLButtonElement>("model-export-glb").addEventListener("click", () => void this.exportGlb());
         element<HTMLButtonElement>("model-reset-view").addEventListener("click", () => this.frameLoaded());
         element<HTMLButtonElement>("model-rotation-toggle").addEventListener("click", event =>
@@ -670,7 +706,7 @@ export class ModelBrowser {
         await this.extract();
     }
 
-    private async select(asset: ModelAsset): Promise<void> {
+    private async select(asset: ModelEntry): Promise<void> {
         if (!this.store || this.busy) return;
         const store = this.store;
         const token = ++this.loadToken;
@@ -722,25 +758,27 @@ export class ModelBrowser {
         }
     }
 
-    private async decodeSelection(asset: ModelAsset, bytes: Uint8Array,
+    private async decodeSelection(asset: ModelEntry, bytes: Uint8Array,
                                   packageData: ModelPackage | null): Promise<LoadedScene> {
         if (asset.kind === "collision") {
             const collision = decodeI3dCollision(bytes, asset.fileName);
             return {
                 root: buildCollision(collision), clips: [], clipAssets: [],
-                model: null, collision, animation: null,
+                models: [], collision, animation: null,
                 textureNames: [], association: null,
             };
         }
         if (asset.kind === "model") {
-            const model = decodeI3dModel(bytes, asset.fileName);
-            const animations = this.compatibleAnimations(asset, model, packageData);
-            const built = buildModel(model, packageData);
+            const models = decodeModels(asset, bytes, packageData);
+            const animations = this.compatibleAnimations(asset, models, packageData);
+            const built = buildModels(models, packageData);
             return {
                 root: built.root,
-                clips: animations.map(item => item.clip),
+                clips: animations.map(item =>
+                    clipFrom(item.animation, modelAssetStem(item.asset), built.bones)),
                 clipAssets: animations.map(item => item.asset),
-                model, collision: null, animation: null,
+                partNames: asset.parts?.map(index => packageData!.members[index]!.name),
+                models, collision: null, animation: null,
                 textureNames: built.textureNames,
                 association: animations.length > 0
                     ? `${animations.length} package animation${animations.length === 1 ? "" : "s"} matched by bone name`
@@ -752,55 +790,52 @@ export class ModelBrowser {
         const companion = await this.findCompanionModel(asset, animation, packageData);
         if (!companion) {
             return {
-                root: new THREE.Group(), clips: [], clipAssets: [], model: null,
+                root: new THREE.Group(), clips: [], clipAssets: [], models: [],
                 collision: null, animation, textureNames: [],
                 association: "No model with a compatible skeleton was found; source animation remains extractable.",
             };
         }
-        const model = decodeI3dModel(companion.bytes, companion.asset.fileName);
-        const clip = clipFrom(animation, modelAssetStem(asset), new Set(model.bones.map(bone => bone.name)));
-        const built = buildModel(model, companion.packageData);
+        const models = decodeModels(companion.asset, companion.bytes, companion.packageData);
+        const built = buildModels(models, companion.packageData);
+        const clip = clipFrom(animation, modelAssetStem(asset), built.bones);
         return {
-            root: built.root, clips: [clip], clipAssets: [asset], model,
+            root: built.root, clips: [clip], clipAssets: [asset], models,
             collision: null, animation, textureNames: built.textureNames,
             association: `Previewed on ${companion.asset.fileName}${companion.crossPackage
                 ? ` from ${companion.asset.sourcePath}` : ""}; inferred from exact bone-track names.`,
         };
     }
 
-    private compatibleAnimations(asset: ModelAsset, model: DecodedModel,
+    private compatibleAnimations(asset: ModelEntry, models: readonly DecodedModel[],
                                  packageData: ModelPackage | null): Array<{
-        asset: ModelAsset;
-        clip: THREE.AnimationClip;
+        asset: ModelEntry;
+        animation: DecodedAnimation;
     }> {
         if (!packageData || !this.catalog) return [];
-        const boneNames = new Set(model.bones.map(bone => bone.name));
+        const boneNames = modelBoneNames(models);
         const assets = this.catalog.assets.filter(candidate =>
             candidate.kind === "animation" && candidate.sourcePath === asset.sourcePath);
-        const output: Array<{ asset: ModelAsset; clip: THREE.AnimationClip }> = [];
+        const output: Array<{ asset: ModelEntry; animation: DecodedAnimation }> = [];
         for (const candidate of assets) {
             if (candidate.memberIndex === null) continue;
             const member = packageData.members[candidate.memberIndex];
             if (!member || member.name !== candidate.memberName) continue;
             const animation = decodeI3dAnimation(memberBytes(packageData.data, member), candidate.fileName);
-            if (modelScore(animation, [...boneNames]) === 0) continue;
-            output.push({
-                asset: candidate,
-                clip: clipFrom(animation, modelAssetStem(candidate), boneNames),
-            });
+            if (modelScore(animation, boneNames) === 0) continue;
+            output.push({ asset: candidate, animation });
         }
         return output;
     }
 
-    private async findCompanionModel(asset: ModelAsset, animation: DecodedAnimation,
+    private async findCompanionModel(asset: ModelEntry, animation: DecodedAnimation,
                                      packageData: ModelPackage | null): Promise<{
-        asset: ModelAsset;
+        asset: ModelEntry;
         bytes: Uint8Array;
         packageData: ModelPackage | null;
         crossPackage: boolean;
     } | null> {
         if (!this.store || !this.catalog) return null;
-        let best: { asset: ModelAsset; bytes: Uint8Array; score: number } | null = null;
+        let best: { asset: ModelEntry; bytes: Uint8Array; score: number } | null = null;
         if (packageData) for (const candidate of this.catalog.assets) {
             if (candidate.kind !== "model" || candidate.sourcePath !== asset.sourcePath
                 || candidate.memberIndex === null) continue;
@@ -818,6 +853,7 @@ export class ModelBrowser {
         const candidates = this.catalog.assets
             .filter(candidate => candidate.kind === "model"
                 && candidate.sourcePath !== asset.sourcePath
+                && !isModelGroupKey(modelContainerKey(candidate.id))
                 && modelScore(animation, candidate.boneNames ?? []) > 0)
             .map(candidate => ({
                 asset: candidate,
@@ -841,7 +877,7 @@ export class ModelBrowser {
         };
     }
 
-    private present(asset: ModelAsset, loaded: LoadedScene): void {
+    private present(asset: ModelEntry, loaded: LoadedScene): void {
         this.clearScene();
         this.loaded = loaded;
         const pivot = new THREE.Box3().setFromObject(loaded.root).getCenter(new THREE.Vector3());
@@ -862,7 +898,7 @@ export class ModelBrowser {
         if (hasGeometry && this.rotationEnabled) this.rotationControls?.attach(this.viewRoot);
         element<HTMLElement>("model-rotation-help").hidden =
             !hasGeometry || !this.rotationEnabled;
-        const hasSkeleton = Boolean(loaded.model?.bones.length);
+        const hasSkeleton = loaded.models.some(model => model.bones.length > 0);
         element<HTMLButtonElement>("model-skeleton").disabled = !hasSkeleton;
         if (hasSkeleton) {
             this.skeleton = new THREE.SkeletonHelper(loaded.root);
@@ -1063,28 +1099,35 @@ export class ModelBrowser {
     }
 
 
-    private renderInspector(asset: ModelAsset, loaded: LoadedScene | null,
+    private renderInspector(asset: ModelEntry, loaded: LoadedScene | null,
                             error: string | null): void {
         const rows: Array<[string, string]> = [
             ["TYPE", KIND_LABEL[asset.kind]],
             ["SOURCE", asset.sourcePath],
-            ["MEMBER", asset.memberName ?? "direct VFI entry"],
+            ["MEMBER", asset.parts ? `${asset.parts.length} models shown together`
+                : asset.memberName ?? "direct VFI entry"],
             ["ATTRIBUTES", asset.attrs || "—"],
             ["SOURCE SIZE", formatBytes(asset.byteLength)],
         ];
-        if (loaded?.model) {
-            const litPieces = loaded.model.meshes.filter(mesh =>
+        if (loaded?.models.length) {
+            const models = loaded.models;
+            const total = (count: (model: DecodedModel) => number): number =>
+                models.reduce((sum, model) => sum + count(model), 0);
+            const pieces = total(model => model.meshes.length);
+            const litPieces = total(model => model.meshes.filter(mesh =>
                 mesh.normals.length === mesh.positions.length &&
-                (loaded.model!.materialStates[mesh.materialIndex]?.lightingMode ?? 0) !== 0).length;
+                (model.materialStates[mesh.materialIndex]?.lightingMode ?? 0) !== 0).length);
+            const materials = new Set(models.flatMap(model => model.materials.filter(Boolean)));
+            if (loaded.partNames) rows.push(["PARTS", loaded.partNames.join(", ")]);
             rows.push(
-                ["MESH PIECES", loaded.model.meshes.length.toLocaleString()],
-                ["VERTICES", loaded.model.vertexCount.toLocaleString()],
-                ["TRIANGLES", loaded.model.triangleCount.toLocaleString()],
-                ["BONES", loaded.model.bones.length.toLocaleString()],
-                ["MATERIALS", loaded.model.materials.filter(Boolean).join(", ") || "untextured"],
+                ["MESH PIECES", pieces.toLocaleString()],
+                ["VERTICES", total(model => model.vertexCount).toLocaleString()],
+                ["TRIANGLES", total(model => model.triangleCount).toLocaleString()],
+                ["BONES", modelBoneNames(models).length.toLocaleString()],
+                ["MATERIALS", [...materials].join(", ") || "untextured"],
                 ["TEXTURES", loaded.textureNames.join(", ") || "none resolved in package"],
                 ["SHADING", litPieces > 0
-                    ? `APPROXIMATE LAMBERT · GAME FALLBACK LIGHTS · ${litPieces.toLocaleString()} / ${loaded.model.meshes.length.toLocaleString()} MATERIAL-LIT PIECES`
+                    ? `APPROXIMATE LAMBERT · GAME FALLBACK LIGHTS · ${litPieces.toLocaleString()} / ${pieces.toLocaleString()} MATERIAL-LIT PIECES`
                     : "UNLIT · MATERIAL LIGHTING DISABLED OR NO AUTHORED NORMALS"],
                 ["ANIMATIONS", loaded.clips.length.toLocaleString()],
             );
@@ -1115,10 +1158,22 @@ export class ModelBrowser {
             || this.loaded.root.children.length === 0 || this.busy;
     }
 
-    private exportSource(): void {
-        if (!this.selected || !this.selectedBytes) return;
-        download(this.selectedBytes, this.selected.fileName, "application/octet-stream");
-        this.status(`EXPORTED ${this.selected.fileName}`);
+    private async exportSource(): Promise<void> {
+        const selected = this.selected;
+        const bytes = this.selectedBytes;
+        if (!selected || !bytes) return;
+        if (selected.parts) {
+            const packageData = await this.store?.package(selected);
+            if (!packageData || this.selected !== selected) return;
+            const file = `${modelAssetStem(selected)}.zip`;
+            download(storeZip(packageData.members.map(member =>
+                [`${member.name}.${member.attrs}`, memberBytes(packageData.data, member)])),
+                     file, "application/zip");
+            this.status(`EXPORTED ${file}`);
+            return;
+        }
+        download(bytes, selected.fileName, "application/octet-stream");
+        this.status(`EXPORTED ${selected.fileName}`);
     }
 
     private async exportGlb(): Promise<void> {

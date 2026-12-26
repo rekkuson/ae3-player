@@ -19,7 +19,7 @@ keeps extracted assets in private browser storage, and includes no game data.
 | Images | TIM2 textures and sprite sheets from direct files and PCK packages; PNG and byte-exact source export |
 | Stage previews | Every localized IPC archive and its TIM2 title art; source/language selection; separate, composite, and source exports |
 | Extras | Shop gallery with titles and captions, monkey stage pictures, monkey book backgrounds and textures, theater screens, cutscene and effect textures; cutscene audio with captions; PNG, WAV, SRT, and source export |
-| 3D | I3D models, TIM2 materials, authored RGBA, skeletal animation, and collision; interactive preview and GLB or source export; lighting remains an approximation |
+| 3D | I3D models, TIM2 materials, authored RGBA, skeletal animation, and collision; monkey book characters assembled from their parts; cutscene models; interactive preview and GLB or source export; lighting remains an approximation |
 | Disc report | Reproducible local compatibility scan for images, effect banks, and FMV metadata; complete JSON and Markdown table output |
 
 ## Use the app
@@ -82,8 +82,8 @@ using [`ae3-sdk` revision `5b2207e3580ae4cc1d588641f4fe3f898350e501`](https://gi
 | All other builds and regions | Untested | Untested | Untested |
 
 The US image count includes 30 compressed `.tm2.sz` files that earlier versions
-skipped. The other image counts predate that change. The Extras tab has only been
-tested with US retail.
+skipped. The other image counts predate that change. The Extras tab and the
+monkey book and cutscene models have only been tested with US retail.
 
 The Images tab reports package members that are declared as TIM2 but do not
 contain a TIM2 signature. They stay out of the usable image catalog and appear
