@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { deflateRawSync } from "node:zlib";
 
 import {
-    EXTRAS_COLLECTIONS, extrasDetails, extrasFileNames, ExtrasStore,
+    catalogCount, catalogLocales, EXTRAS_COLLECTIONS, extrasDetails, extrasFileNames, ExtrasStore,
     type ExtrasCollection, type ExtrasItem,
 } from "../src/extras.ts";
 import type { OpfsCache, Vfi, VfiEntry } from "../src/vendor/extract/index.ts";
@@ -215,4 +215,18 @@ test("extras: every page of a font shares one stored copy", async () => {
                      [["round_00", 0, 0], ["round_01", 1, 0]]);
     assert.equal(catalog.payload!.bytes, font.length);
     assert.deepEqual(extrasDetails(catalog.items[1]!, font)[3], ["Page", "2 of 2"]);
+});
+
+test("extras: languages are offered only when a localized collection has several", async () => {
+    const catalog = (await new ExtrasStore(null, makeVfi(files).vfi, "disc")
+        .open(collection("effect-textures")))!;
+    const from = (...paths: string[]) => ({
+        ...catalog, items: paths.map(path => ({ ...catalog.items[0]!, sources: [path] })),
+    });
+    const pal = from("debug/de/a.bin", "debug/it/a.bin", "debug/uk/a.bin");
+    assert.deepEqual(catalogLocales(collection("shop-gallery"), pal), ["uk", "de", "it"]);
+    assert.deepEqual(catalogLocales(collection("shop-gallery"), from("debug/us/a.bin")), []);
+    assert.deepEqual(catalogLocales(collection("effect-textures"), pal), []);
+    assert.equal(catalogCount(collection("shop-gallery"), pal), 1);
+    assert.equal(catalogCount(collection("effect-textures"), pal), 3);
 });

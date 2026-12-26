@@ -1,8 +1,12 @@
 import { download } from "./export.ts";
 import {
+    catalogCount,
+    catalogLocales,
     EXTRAS_COLLECTIONS,
     extrasDetails,
     extrasFileNames,
+    itemLocales,
+    localeLabel,
     type ExtrasCatalog,
     type ExtrasCollection,
     type ExtrasItem,
@@ -12,7 +16,7 @@ import {
     StagePreviewDecodeCancelledError,
     StagePreviewDecoder,
 } from "./stage-preview-decoder.ts";
-import { subtitlesToSrt } from "./vendor/extract/index.ts";
+import { subtitlesToSrt, type SubtitleCue } from "./vendor/extract/index.ts";
 import { storeZipBlob } from "./zip.ts";
 
 export interface ExtrasBrowserHooks {
@@ -79,6 +83,8 @@ export class ExtrasBrowser {
     #thumbnailQueue: Promise<void> = Promise.resolve();
     #view: ExtrasView = "grid";
     #ascending = true;
+    /** Kept between collections; empty until one is chosen. */
+    #locale = "";
     #audioUrl: string | null = null;
     #loadGeneration = 0;
     #selectGeneration = 0;
@@ -104,6 +110,14 @@ export class ExtrasBrowser {
             this.#renderList();
         };
         this.#updateSortButton();
+        $<HTMLSelectElement>("extras-language").onchange = event => {
+            this.#locale = (event.currentTarget as HTMLSelectElement).value;
+            /* The same position is the same picture in every language. */
+            const index = this.#selected ? this.#visible.indexOf(this.#selected) : 0;
+            this.#renderList();
+            const item = this.#visible[index] ?? this.#visible[0];
+            if (item) void this.#select(item);
+        };
         $("extras-view-switch").onclick = event => {
             const button = (event.target as Element).closest<HTMLElement>("[data-extras-view]");
             if (!button) return;
@@ -180,6 +194,7 @@ export class ExtrasBrowser {
             items: this.#catalog?.items.length ?? null,
             visible: this.#visible.length,
             view: this.#view,
+            locale: this.#activeLocale(),
             sort: this.#ascending ? "asc" : "desc",
             selected: this.#selected?.name ?? null,
             decoded: this.#image && [this.#image.width, this.#image.height],
@@ -231,6 +246,33 @@ export class ExtrasBrowser {
             + (count === null ? "" : ` · ${count.toLocaleString()}`);
     }
 
+    #showLocales(): void {
+        const locales = this.#catalog ? catalogLocales(this.#collection, this.#catalog) : [];
+        const select = $<HTMLSelectElement>("extras-language");
+        select.hidden = locales.length === 0;
+        select.replaceChildren(...locales.map(locale =>
+            new Option(localeLabel(locale).toUpperCase(), locale)));
+        if (locales.includes(this.#locale)) select.value = this.#locale;
+    }
+
+    /** The chosen language, or null when the collection has only one. */
+    #activeLocale(): string | null {
+        const select = $<HTMLSelectElement>("extras-language");
+        return select.hidden ? null : select.value;
+    }
+
+    #trackIndex(item: ExtrasItem): number {
+        const locale = this.#activeLocale();
+        return Math.max(0, item.tracks.findIndex(track => track.locale === locale));
+    }
+
+    #localeItems(): ExtrasItem[] {
+        const locale = this.#activeLocale();
+        const items = this.#catalog?.items ?? [];
+        return locale === null ? items
+            : items.filter(item => itemLocales(item).includes(locale));
+    }
+
     #updateSortButton(): void {
         const [label, order] = this.#collection.gameOrder
             ? this.#ascending ? ["1–9", "in game order"] : ["9–1", "in reverse game order"]
@@ -245,6 +287,7 @@ export class ExtrasBrowser {
         this.#loadGeneration++;
         this.#loading = null;
         this.#catalog = null;
+        this.#showLocales();
         this.#clearSelection();
         this.#renderList();
     }
@@ -304,15 +347,16 @@ export class ExtrasBrowser {
                             { reconnect: true });
                 return;
             }
-            this.#showCount(collection, catalog.items.length);
+            this.#showCount(collection, catalogCount(collection, catalog));
             if (catalog.items.length === 0) {
                 this.#setup("This disc does not have this collection.");
                 return;
             }
             this.#catalog = catalog;
+            this.#showLocales();
             this.#setup("");
             this.#renderList();
-            this.#hooks.status(`${catalog.items.length} items · ${collection.description}`);
+            this.#hooks.status(`${this.#localeItems().length} items · ${collection.description}`);
             void this.#select(this.#visible[0] ?? catalog.items[0]!);
         } catch (cause) {
             if (!isCurrent()) return;
@@ -326,10 +370,10 @@ export class ExtrasBrowser {
 
     #renderList(): void {
         const query = $<HTMLInputElement>("extras-search").value.trim().toLowerCase();
-        const items = this.#catalog?.items ?? [];
+        const items = this.#localeItems();
         this.#visible = items.filter(item =>
             [item.name, item.title, item.caption, ...item.sources,
-             ...item.cues.map(cue => cue.text)]
+             ...item.tracks[this.#trackIndex(item)]?.cues.map(cue => cue.text) ?? []]
                 .some(text => text?.toLowerCase().includes(query)))
             .sort(this.#collection.gameOrder ? () => 0 : (left, right) =>
                 (this.#ascending ? 1 : -1) * COLLATOR.compare(left.name, right.name));
@@ -344,7 +388,7 @@ export class ExtrasBrowser {
             const button = element("button");
             button.type = "button";
             button.dataset.extrasIndex = String(index);
-            const size = item.type === "audio" ? `${item.cues.length} captions`
+            const size = item.type === "audio" ? `${item.tracks[this.#trackIndex(item)]!.cues.length} captions`
                 : `${item.width}×${item.height}`;
             button.title = `${item.sources[0]} · ${size}`;
             const label = element("span", "", "image-row-copy");
@@ -398,15 +442,16 @@ export class ExtrasBrowser {
         if (!store) return;
         this.#clearSelection();
         const generation = this.#selectGeneration;
+        const track = this.#trackIndex(item);
         this.#selected = item;
         $("extras-kicker").textContent = `EXTRAS / ${FORMAT_LABELS[item.type]}`;
         this.#markSelected();
-        this.#renderInspector(item, item.type === "audio" ? extrasDetails(item, null)
+        this.#renderInspector(item, item.type === "audio" ? extrasDetails(item, null, null, track)
             : extrasDetails(item, store.read(item), store.readBase(item)));
         this.#setState(item.type === "audio" ? `Decoding ${item.name}…` : "");
         try {
             if (item.type === "audio") {
-                const wav = await store.readWav(item);
+                const wav = await store.readWav(item, track);
                 if (generation !== this.#selectGeneration) return;
                 if (!wav) {
                     this.#setState("This cutscene is not cached yet. Reconnect the same ISO to play it.");
@@ -418,7 +463,7 @@ export class ExtrasBrowser {
                     new Blob([wav as BlobPart], { type: "audio/wav" }));
                 audio.src = this.#audioUrl;
                 audio.hidden = false;
-                $("extras-cues").replaceChildren(...item.cues.map(cue => {
+                $("extras-cues").replaceChildren(...item.tracks[track]!.cues.map(cue => {
                     const row = element("li");
                     const button = element("button");
                     button.type = "button";
@@ -469,10 +514,14 @@ export class ExtrasBrowser {
         $("extras-inspector").replaceChildren(...nodes);
     }
 
+    #selectedCues(): readonly SubtitleCue[] {
+        return this.#selected?.tracks[this.#trackIndex(this.#selected)]?.cues ?? [];
+    }
+
     #highlightCue(): void {
         const time = $<HTMLAudioElement>("extras-audio").currentTime;
         const rows = $("extras-cues").children;
-        for (const [index, cue] of (this.#selected?.cues ?? []).entries())
+        for (const [index, cue] of this.#selectedCues().entries())
             rows[index]?.classList.toggle("on", time >= cue.start && time < cue.end);
     }
 
@@ -493,7 +542,7 @@ export class ExtrasBrowser {
         const source = $<HTMLButtonElement>("extras-export-source");
         source.textContent = audio ? "EXPORT .SRT"
             : `EXPORT .${(this.#selected?.type ?? "tm2").toUpperCase()}`;
-        source.disabled = !ready || (audio && !this.#selected?.cues.length);
+        source.disabled = !ready || (audio && !this.#selectedCues().length);
         const all = $<HTMLButtonElement>("extras-export-all");
         all.hidden = audio;
         all.disabled = this.#exporting || !this.#catalog;
@@ -510,16 +559,20 @@ export class ExtrasBrowser {
         this.#exporting = true;
         this.#updateActions();
         try {
+            const locale = this.#activeLocale();
+            const track = this.#trackIndex(item);
             let name = extrasFileNames([item], "")[0]!;
+            if (item.type === "audio" && locale !== null)
+                name = name.replace(/\.$/, `-${locale}.`);
             if (kind === "all") {
-                name = `${catalog.collection}.zip`;
-                download(await this.#zip(store, catalog), name, "application/zip");
+                name = `${catalog.collection}${locale === null ? "" : `-${locale}`}.zip`;
+                download(await this.#zip(store, catalog, this.#localeItems()), name, "application/zip");
             } else if (item.type === "audio") {
                 name += kind === "source" ? "srt" : "wav";
                 if (kind === "source")
-                    download(subtitlesToSrt(item.cues), name, "application/x-subrip");
+                    download(subtitlesToSrt(this.#selectedCues()), name, "application/x-subrip");
                 else
-                    download((await store.readWav(item))!, name, "audio/wav");
+                    download((await store.readWav(item, track))!, name, "audio/wav");
             } else {
                 /* The original of a font page is the whole font. */
                 if (kind === "source" && item.type === "apefnt")
@@ -539,18 +592,19 @@ export class ExtrasBrowser {
         }
     }
 
-    async #zip(store: ExtrasStore, catalog: ExtrasCatalog): Promise<Blob> {
-        const names = extrasFileNames(catalog.items, "png");
+    async #zip(store: ExtrasStore, catalog: ExtrasCatalog,
+               items: readonly ExtrasItem[]): Promise<Blob> {
+        const names = extrasFileNames(items, "png");
         const files: [string, Uint8Array][] = [];
         /* Its own decoder: selecting a picture cancels the preview decoder's work. */
-        const decoder = catalog.items.some(item => item.type === "ipc")
+        const decoder = items.some(item => item.type === "ipc")
             ? new StagePreviewDecoder() : undefined;
         try {
-            for (const [index, item] of catalog.items.entries()) {
+            for (const [index, item] of items.entries()) {
                 if (this.#catalog !== catalog)
                     throw new Error("export stopped because the collection changed");
                 if (index % 20 === 0) {
-                    this.#hooks.status(`Converting ${index}/${catalog.items.length}…`);
+                    this.#hooks.status(`Converting ${index}/${items.length}…`);
                     await new Promise(resolve => setTimeout(resolve));
                 }
                 files.push([names[index]!, await pngBytes(await this.#decode(store, item, decoder))]);

@@ -10,7 +10,10 @@ import {
     decodeTim2,
     demuxCutscene,
     inflateSz,
+    fmvLanguage,
+    FMV_PAL_AUDIO_LANGUAGES,
     inspectClt2,
+    inspectCutscene,
     inspectFont,
     inspectIpc,
     inspectTim2,
@@ -18,7 +21,6 @@ import {
     locateShopGalleries,
     openDisc,
     OpfsCache,
-    parseFmvHeader,
     memberBytes,
     parseFmvSubtitles,
     readNestedAssets,
@@ -28,6 +30,7 @@ import {
     typeOf,
     unpackPck,
     type FmvHeader,
+    type FmvSubtitleAsset,
     type SubtitleCue,
     type Vfi,
     type VfiEntry,
@@ -40,6 +43,12 @@ import { IMAGE_TYPE_LABELS } from "./images.ts";
 import { assertAttachedDiscIdentity, assertCacheSourceIdentity } from "./disc-identity.ts";
 
 export type ExtrasType = "tm2" | "ipc" | "cl2" | "apefnt" | "audio";
+
+export interface ExtrasTrack {
+    /** Language directory or suffix on the disc, such as `uk`. */
+    locale: string;
+    cues: SubtitleCue[];
+}
 
 export interface ExtrasItem {
     /** Source name. Not unique within a collection. */
@@ -59,21 +68,20 @@ export interface ExtrasItem {
     size: number;
     /** Every place on the disc that holds this exact file. */
     sources: string[];
-    cues: SubtitleCue[];
+    /** Audio tracks in stream order; empty for pictures. */
+    tracks: ExtrasTrack[];
     /** Source stream header; null for pictures. */
     stream: FmvHeader | null;
 }
 
 export interface ExtrasCatalog {
-    v: 3;
+    v: 4;
     sourceKey: string;
     collection: string;
     /** Null when the items are not stored in a payload file. */
     payload: ContentFingerprint | null;
     items: ExtrasItem[];
 }
-
-const STREAM_HEADER_SIZE = 0x800;
 
 export type ExtrasProgress = (done: number, total: number) => void;
 
@@ -90,6 +98,8 @@ export interface ExtrasCollection {
     description: string;
     /** Items are read in the order that the game shows them, so keep it. */
     gameOrder?: true;
+    /** Differs by language, so show one language at a time. */
+    localized?: true;
     locate(vfi: Vfi): VfiEntry[];
     /** Absent for audio, which is read one stream at a time. */
     read?(vfi: Vfi, entry: VfiEntry): AsyncIterable<FoundItem>;
@@ -160,10 +170,12 @@ export const EXTRAS_COLLECTIONS: readonly ExtrasCollection[] = [
     {
         id: "shop-gallery", label: "Shop gallery",
         description: "Pictures sold in the shop, with their titles and captions",
-        gameOrder: true, locate: locateShopGalleries, read: galleryPictures,
+        gameOrder: true, localized: true,
+        locate: locateShopGalleries, read: galleryPictures,
     }, {
         id: "monkey-stages", label: "Monkey stages",
         description: "Stage title pictures from the monkey book",
+        localized: true,
         locate: matching(/\/monkeybook\/viewer\/stage_tm2\.bin$/i), read: nestedPictures,
     }, {
         id: "monkey-backgrounds", label: "Monkey backgrounds",
@@ -202,6 +214,7 @@ export const EXTRAS_COLLECTIONS: readonly ExtrasCollection[] = [
     }, {
         id: "cutscene-audio", label: "Cutscene audio",
         description: "Voice and music from the real-time cutscenes, with captions",
+        localized: true,
         locate: vfi => locateCutscenes(vfi).map(scene => scene.stream),
     },
 ];
@@ -216,6 +229,13 @@ function isCue(value: unknown): value is SubtitleCue {
     const cue = value as Partial<SubtitleCue>;
     return typeof cue.start === "number" && typeof cue.end === "number"
         && typeof cue.text === "string";
+}
+
+function isTrack(value: unknown): value is ExtrasTrack {
+    if (value === null || typeof value !== "object") return false;
+    const track = value as Partial<ExtrasTrack>;
+    return typeof track.locale === "string"
+        && Array.isArray(track.cues) && track.cues.every(isCue);
 }
 
 const STREAM_FIELDS = [
@@ -253,7 +273,8 @@ function isItem(value: unknown, payloadBytes: number | null): value is ExtrasIte
         && (payloadBytes === null || item.offset! + item.size! <= payloadBytes)
         && Array.isArray(item.sources) && item.sources.length > 0
         && item.sources.every(source => typeof source === "string")
-        && Array.isArray(item.cues) && item.cues.every(isCue)
+        && Array.isArray(item.tracks) && item.tracks.every(isTrack)
+        && (item.tracks.length > 0) === (item.type === "audio")
         && (payloadBytes === null ? isStream(item.stream) : item.stream === null);
 }
 
@@ -261,7 +282,7 @@ function isCatalog(value: unknown, sourceKey: string,
                    collection: ExtrasCollection): value is ExtrasCatalog {
     if (value === null || typeof value !== "object") return false;
     const catalog = value as Partial<ExtrasCatalog>;
-    if (catalog.v !== 3 || catalog.sourceKey !== sourceKey
+    if (catalog.v !== 4 || catalog.sourceKey !== sourceKey
             || catalog.collection !== collection.id || !Array.isArray(catalog.items))
         return false;
     if (collection.read ? !isContentFingerprint(catalog.payload) : catalog.payload !== null)
@@ -301,7 +322,9 @@ async function readPictures(vfi: Vfi, collection: ExtrasCollection, progress: Ex
             const { title = null, caption = null, page = 0 } = found;
             const { sha256 } = await fingerprintBytes(bytes);
             const baseSha256 = base ? (await fingerprintBytes(base.bytes)).sha256 : "";
-            const key = JSON.stringify([name, title, caption, page, sha256, baseSha256]);
+            /* Merging languages would break the order within each of them. */
+            const locale = collection.localized ? localeOf(source) : "";
+            const key = JSON.stringify([locale, name, title, caption, page, sha256, baseSha256]);
             const known = items.get(key);
             if (known) {
                 known.sources.push(source);
@@ -312,7 +335,7 @@ async function readPictures(vfi: Vfi, collection: ExtrasCollection, progress: Ex
                 name, type, title, caption, page, width, height,
                 ...store(bytes, sha256),
                 base: base ? { name: base.name, ...store(base.bytes, baseSha256) } : null,
-                sources: [source], cues: [], stream: null,
+                sources: [source], tracks: [], stream: null,
             });
         }
     }
@@ -326,21 +349,68 @@ async function readPictures(vfi: Vfi, collection: ExtrasCollection, progress: Ex
     return { items: [...items.values()], payload };
 }
 
+async function readCues(vfi: Vfi, pair: FmvSubtitleAsset | undefined): Promise<SubtitleCue[]> {
+    if (!pair) return [];
+    const [bin, sbt] = [await vfi.read(pair.bin), await vfi.read(pair.sbt)];
+    try {
+        /* A blank cue only marks a pause. */
+        return parseFmvSubtitles(bin, sbt, pair.id).filter(cue => cue.text);
+    } catch (error) {
+        console.warn(`${pair.bin.path}: captions cannot be read`, error);
+        return [];
+    }
+}
+
 async function readCutscenes(vfi: Vfi): Promise<ExtrasItem[]> {
     const items: ExtrasItem[] = [];
-    for (const { name, stream, subtitleBin, subtitleSbt } of locateCutscenes(vfi))
+    for (const { name, stream, subtitles } of locateCutscenes(vfi)) {
+        const { header, audioTracks } = await inspectCutscene(vfi, stream);
+        const locales = audioTracks === 1 ? [localeOf(stream.path)] : FMV_PAL_AUDIO_LANGUAGES;
+        const tracks: ExtrasTrack[] = [];
+        for (const locale of locales) {
+            const pair = subtitles.find(({ id }) => id.endsWith(`_${locale}`))
+                ?? (audioTracks === 1 ? subtitles[0] : undefined);
+            tracks.push({ locale, cues: await readCues(vfi, pair) });
+        }
         items.push({
             name, type: "audio", title: null, caption: null, page: 0, base: null,
-            width: 0, height: 0,
-            offset: 0, size: stream.size, sources: [stream.path],
-            cues: subtitleBin && subtitleSbt
-                ? parseFmvSubtitles(await vfi.read(subtitleBin),
-                                    await vfi.read(subtitleSbt), name)
-                : [],
-            stream: parseFmvHeader(
-                await vfi.src.read(vfi.byteOffset(stream), STREAM_HEADER_SIZE), name),
+            width: 0, height: 0, offset: 0, size: stream.size, sources: [stream.path],
+            tracks, stream: header,
         });
+    }
     return items;
+}
+
+/** Language directory of a disc path, such as `uk` in `debug/uk/demo/x.str`. */
+function localeOf(path: string): string {
+    return path.split("/")[1] ?? "";
+}
+
+export function itemLocales(item: ExtrasItem): string[] {
+    return item.type === "audio" ? item.tracks.map(track => track.locale)
+        : item.sources.map(localeOf);
+}
+
+/** Languages to choose from, in the order of the PAL disc. Empty unless there are several. */
+export function catalogLocales(collection: ExtrasCollection, catalog: ExtrasCatalog): string[] {
+    if (!collection.localized) return [];
+    const found = [...new Set(catalog.items.flatMap(itemLocales))];
+    const rank = (locale: string): number => {
+        const index = (FMV_PAL_AUDIO_LANGUAGES as readonly string[]).indexOf(locale);
+        return index < 0 ? FMV_PAL_AUDIO_LANGUAGES.length : index;
+    };
+    return found.length > 1 ? found.sort((left, right) => rank(left) - rank(right)) : [];
+}
+
+/** Number of items, counting one language of a localized collection. */
+export function catalogCount(collection: ExtrasCollection, catalog: ExtrasCatalog): number {
+    const locale = catalogLocales(collection, catalog)[0];
+    return locale === undefined ? catalog.items.length
+        : catalog.items.filter(item => itemLocales(item).includes(locale)).length;
+}
+
+export function localeLabel(locale: string): string {
+    return fmvLanguage(locale).label;
 }
 
 export class ExtrasStore {
@@ -393,8 +463,9 @@ export class ExtrasStore {
     /** Item count of a collection that was opened before; null when unknown. */
     async count(collection: ExtrasCollection): Promise<number | null> {
         if (this.current?.catalog.collection === collection.id)
-            return this.current.catalog.items.length;
-        return (await this.readCatalog(collection).catch(() => null))?.items.length ?? null;
+            return catalogCount(collection, this.current.catalog);
+        const catalog = await this.readCatalog(collection).catch(() => null);
+        return catalog && catalogCount(collection, catalog);
     }
 
     private async readCatalog(collection: ExtrasCollection): Promise<ExtrasCatalog | null> {
@@ -423,7 +494,7 @@ export class ExtrasStore {
             ? await readPictures(this.vfi, collection, progress)
             : { items: await readCutscenes(this.vfi), payload: null };
         const catalog: ExtrasCatalog = {
-            v: 3,
+            v: 4,
             sourceKey: this.cacheKey,
             collection: collection.id,
             payload: payload && await fingerprintBytes(payload),
@@ -468,8 +539,9 @@ export class ExtrasStore {
     }
 
     /** Decoded cutscene audio; null when it needs the ISO. */
-    async readWav(item: ExtrasItem): Promise<Uint8Array | null> {
-        const name = `extras/cutscene-audio/${item.sources[0]}.wav`;
+    async readWav(item: ExtrasItem, track = 0): Promise<Uint8Array | null> {
+        const suffix = item.tracks.length > 1 ? `.${item.tracks[track]!.locale}` : "";
+        const name = `extras/cutscene-audio/${item.sources[0]}${suffix}.wav`;
         if (this.cache) {
             try {
                 const cached = await this.cache.read(name);
@@ -480,7 +552,7 @@ export class ExtrasStore {
         }
         const entry = this.vfi?.entries.find(candidate => candidate.path === item.sources[0]);
         if (!this.vfi || !entry) return null;
-        const { wav } = demuxCutscene(await this.vfi.read(entry), item.name);
+        const { wav } = demuxCutscene(await this.vfi.read(entry), item.name, track);
         if (this.cache) {
             try {
                 await this.cache.write(name, wav);
@@ -507,7 +579,7 @@ function typeLabel(type: number): string {
 /** Values stored in the item's own header. `bytes` is the picture's original file, and
  *  `base` the texture that a palette recolors. */
 export function extrasDetails(item: ExtrasItem, bytes: Uint8Array | null,
-                              base: Uint8Array | null = null): [string, string][] {
+                              base: Uint8Array | null = null, track = 0): [string, string][] {
     if (item.stream) {
         const header = item.stream;
         return [
@@ -520,7 +592,8 @@ export function extrasDetails(item: ExtrasItem, bytes: Uint8Array | null,
             ["Compressed audio", byteCount(header.audioBytes)],
             ["Fields", `${header.fields} at ${header.fieldRate} Hz`],
             ["Groups", String(header.groups)],
-            ["Captions", String(item.cues.length)],
+            ["Captions", String(item.tracks[track]?.cues.length ?? 0)],
+            ["Audio tracks", String(item.tracks.length)],
             [".str size", byteCount(item.size)],
         ];
     }

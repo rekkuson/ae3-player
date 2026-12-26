@@ -77,13 +77,22 @@ using [`ae3-sdk` revision `5b2207e3580ae4cc1d588641f4fe3f898350e501`](https://gi
 | US retail (`SCUS_975.01`) | Tested: 11,961 textures / 11,980 pictures | Tested: 101 banks | Tested: 22/22 inspected |
 | Japanese demo (`PCPX_966.57`) | Tested: 3,518 textures / 3,527 pictures; 22 declared entries without TIM2 signatures listed | Untested | Untested |
 | Korean retail (`SCKA_200.62`) | Untested | Tested: 101 banks; `boss_specter` inspected | Untested |
-| PAL retail (`SCES_536.42`) | Tested: 25,353 textures / 25,380 pictures; 4 declared non-TIM2 members listed | Tested: 505 banks across 5 languages | Tested: 22 movies / 50 localized caption pairs |
+| PAL retail (`SCES_536.42`) | Tested: 25,503 textures / 25,530 pictures; 4 declared non-TIM2 members listed | Tested: 505 banks across 5 languages | Tested: 22 movies / 50 localized caption pairs |
 | PAL beta (2006-02-21; `SCES_536.42`) | Same verified asset archive as retail | Same verified asset archive as retail | 22 movies / 50 localized caption pairs independently inspected |
 | All other builds and regions | Untested | Untested | Untested |
 
-The US image count includes 30 compressed `.tm2.sz` files that earlier versions
-skipped. The other image counts predate that change. The Extras tab and the
-monkey book and cutscene models have only been tested with US retail.
+The US and PAL retail image counts include 30 and 150 compressed `.tm2.sz` files
+that earlier versions skipped. The Japanese demo count predates that change.
+
+The Extras tab and the monkey book and cutscene models were tested with US
+retail, PAL retail, and the US demo:
+
+- PAL: shop gallery and monkey stages in all five languages; 115 cutscene audio
+  tracks (23 cutscenes in five languages) and their 115 caption files; the same
+  522 monkeys and 56 cutscene models as US retail.
+- US demo: shop gallery, effect and cutscene textures, alternate colors, fonts,
+  and three cutscenes. It has no monkey book.
+- `pl_b_eyemask` in `s005a_b.rdi` is listed but cannot be decoded, on US and PAL.
 
 The Images tab reports package members that are declared as TIM2 but do not
 contain a TIM2 signature. They stay out of the usable image catalog and appear
