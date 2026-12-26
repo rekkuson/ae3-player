@@ -6,8 +6,12 @@
 
 import {
     BlobSource,
+    decodeFontPage,
     decodeTim2,
     demuxCutscene,
+    inflateSz,
+    inspectClt2,
+    inspectFont,
     inspectIpc,
     inspectTim2,
     locateCutscenes,
@@ -15,9 +19,14 @@ import {
     openDisc,
     OpfsCache,
     parseFmvHeader,
+    memberBytes,
     parseFmvSubtitles,
     readNestedAssets,
+    readPaletteSwaps,
     readShopGallery,
+    recolorTim2,
+    typeOf,
+    unpackPck,
     type FmvHeader,
     type SubtitleCue,
     type Vfi,
@@ -30,7 +39,7 @@ import {
 import { IMAGE_TYPE_LABELS } from "./images.ts";
 import { assertAttachedDiscIdentity, assertCacheSourceIdentity } from "./disc-identity.ts";
 
-export type ExtrasType = "tm2" | "ipc" | "audio";
+export type ExtrasType = "tm2" | "ipc" | "cl2" | "apefnt" | "audio";
 
 export interface ExtrasItem {
     /** Source name. Not unique within a collection. */
@@ -38,6 +47,10 @@ export interface ExtrasItem {
     type: ExtrasType;
     title: string | null;
     caption: string | null;
+    /** Page of a font; zero for everything else. */
+    page: number;
+    /** Texture that a palette recolors: its name and range in the payload. */
+    base: { name: string; offset: number; size: number } | null;
     /** Pixel size; zero for audio. */
     width: number;
     height: number;
@@ -52,7 +65,7 @@ export interface ExtrasItem {
 }
 
 export interface ExtrasCatalog {
-    v: 2;
+    v: 3;
     sourceKey: string;
     collection: string;
     /** Null when the items are not stored in a payload file. */
@@ -64,9 +77,11 @@ const STREAM_HEADER_SIZE = 0x800;
 
 export type ExtrasProgress = (done: number, total: number) => void;
 
-interface FoundItem extends Omit<ExtrasItem, "width" | "height" | "offset" | "size" | "sources" | "stream"> {
+interface FoundItem extends Pick<ExtrasItem, "name" | "type">,
+        Partial<Pick<ExtrasItem, "title" | "caption" | "page">> {
     source: string;
     bytes: Uint8Array;
+    base?: { name: string; bytes: Uint8Array };
 }
 
 export interface ExtrasCollection {
@@ -90,11 +105,8 @@ async function* nestedPictures(vfi: Vfi, entry: VfiEntry,
         yield {
             name: asset.name,
             type: asset.type,
-            title: null,
-            caption: null,
             source: asset.slot === null ? entry.path : `${entry.path} [${asset.slot}]`,
             bytes: asset.bytes,
-            cues: [],
         };
     }
 }
@@ -108,7 +120,37 @@ async function* galleryPictures(vfi: Vfi, entry: VfiEntry): AsyncGenerator<Found
             caption: picture.caption,
             source: `${entry.path} [${picture.slot}]`,
             bytes: picture.bytes,
-            cues: [],
+        };
+}
+
+async function* packageStills(vfi: Vfi, entry: VfiEntry): AsyncGenerator<FoundItem> {
+    const pck = await inflateSz(await vfi.read(entry), entry.path);
+    for (const member of unpackPck(pck, entry.path) ?? [])
+        if (typeOf(member.attrs) === "ipc")
+            yield {
+                name: member.name, type: "ipc", source: entry.path,
+                bytes: memberBytes(pck, member),
+            };
+}
+
+/* A palette whose package lacks the texture is skipped: there is nothing to color.
+ * On the US disc each of those is a copy of one that is listed. */
+async function* recoloredTextures(vfi: Vfi, entry: VfiEntry): AsyncGenerator<FoundItem> {
+    for (const swap of await readPaletteSwaps(vfi, entry))
+        if (swap.base)
+            yield {
+                name: swap.name, type: "cl2", source: entry.path, bytes: swap.palette,
+                base: { name: swap.baseName, bytes: swap.base },
+            };
+}
+
+async function* fontPages(vfi: Vfi, entry: VfiEntry): AsyncGenerator<FoundItem> {
+    const bytes = await vfi.read(entry);
+    const font = inspectFont(bytes, entry.path);
+    for (let page = 0; page < font.pageCount; page++)
+        yield {
+            name: `${font.name}_${String(page).padStart(2, "0")}`, type: "apefnt",
+            source: entry.path, bytes, page,
         };
 }
 
@@ -144,6 +186,18 @@ export const EXTRAS_COLLECTIONS: readonly ExtrasCollection[] = [
         description: "Particle and effect textures",
         locate: matching(/\.eft(?:\.sz)?$/i), read: nestedPictures,
     }, {
+        id: "alternate-colors", label: "Alternate texture colors",
+        description: "Textures drawn with the spare palettes stored next to them",
+        locate: matching(/\.pck(?:\.sz)?$/i), read: recoloredTextures,
+    }, {
+        id: "wait-screen", label: "Wait screen",
+        description: "The still named \"wait\" in the character packages",
+        locate: matching(/\/character\.pck\.sz$/i), read: packageStills,
+    }, {
+        id: "fonts", label: "Fonts",
+        description: "Glyph pages of the game's bitmap fonts",
+        locate: matching(/\.apefnt$/i), read: fontPages,
+    }, {
         id: "cutscene-audio", label: "Cutscene audio",
         description: "Voice and music from the real-time cutscenes, with captions",
         locate: vfi => locateCutscenes(vfi).map(scene => scene.stream),
@@ -173,15 +227,27 @@ function isStream(value: unknown): value is FmvHeader {
     return hasIntegers(header, STREAM_FIELDS) && typeof header.fieldRate === "number";
 }
 
+const PICTURE_TYPES: ReadonlySet<ExtrasType> = new Set(["tm2", "ipc", "cl2", "apefnt"]);
+
+function isBase(value: unknown, required: boolean, payloadBytes: number | null): boolean {
+    if (!required) return value === null;
+    if (value === null || typeof value !== "object") return false;
+    const base = value as NonNullable<ExtrasItem["base"]>;
+    return typeof base.name === "string"
+        && hasIntegers(value as Record<string, unknown>, ["offset", "size"])
+        && base.offset + base.size <= payloadBytes!;
+}
+
 function isItem(value: unknown, payloadBytes: number | null): value is ExtrasItem {
     if (value === null || typeof value !== "object") return false;
     const item = value as Partial<ExtrasItem>;
     return typeof item.name === "string"
         && (payloadBytes === null ? item.type === "audio"
-            : item.type === "tm2" || item.type === "ipc")
+            : PICTURE_TYPES.has(item.type!))
         && (item.title === null || typeof item.title === "string")
         && (item.caption === null || typeof item.caption === "string")
-        && hasIntegers(item as Record<string, unknown>, ["width", "height", "offset", "size"])
+        && hasIntegers(item as Record<string, unknown>, ["width", "height", "offset", "size", "page"])
+        && isBase(item.base, item.type === "cl2", payloadBytes)
         && (payloadBytes === null || item.offset! + item.size! <= payloadBytes)
         && Array.isArray(item.sources) && item.sources.length > 0
         && item.sources.every(source => typeof source === "string")
@@ -193,7 +259,7 @@ function isCatalog(value: unknown, sourceKey: string,
                    collection: ExtrasCollection): value is ExtrasCatalog {
     if (value === null || typeof value !== "object") return false;
     const catalog = value as Partial<ExtrasCatalog>;
-    if (catalog.v !== 2 || catalog.sourceKey !== sourceKey
+    if (catalog.v !== 3 || catalog.sourceKey !== sourceKey
             || catalog.collection !== collection.id || !Array.isArray(catalog.items))
         return false;
     if (collection.read ? !isContentFingerprint(catalog.payload) : catalog.payload !== null)
@@ -203,8 +269,9 @@ function isCatalog(value: unknown, sourceKey: string,
 }
 
 function pictureSize(item: FoundItem): { width: number; height: number } {
-    return item.type === "ipc" ? inspectIpc(item.bytes, item.name)
-        : inspectTim2(item.bytes, item.name)[0]!;
+    if (item.type === "ipc") return inspectIpc(item.bytes, item.name);
+    if (item.type === "apefnt") return inspectFont(item.bytes, item.name);
+    return inspectTim2(item.base?.bytes ?? item.bytes, item.name)[0]!;
 }
 
 /** Read a picture collection, keeping one copy of each identical file. */
@@ -213,13 +280,26 @@ async function readPictures(vfi: Vfi, collection: ExtrasCollection, progress: Ex
     const entries = collection.locate(vfi);
     const items = new Map<string, ExtrasItem>();
     const chunks: Uint8Array[] = [];
+    const stored = new Map<string, number>();
     let offset = 0;
+    const store = (bytes: Uint8Array, sha256: string): { offset: number; size: number } => {
+        let start = stored.get(sha256);
+        if (start === undefined) {
+            start = offset;
+            stored.set(sha256, start);
+            chunks.push(bytes.slice());
+            offset += bytes.length;
+        }
+        return { offset: start, size: bytes.length };
+    };
     for (const [index, entry] of entries.entries()) {
         progress(index, entries.length);
         for await (const found of collection.read!(vfi, entry)) {
-            const { source, bytes, ...info } = found;
+            const { name, type, source, bytes, base } = found;
+            const { title = null, caption = null, page = 0 } = found;
             const { sha256 } = await fingerprintBytes(bytes);
-            const key = JSON.stringify([info.name, info.title, info.caption, sha256]);
+            const baseSha256 = base ? (await fingerprintBytes(base.bytes)).sha256 : "";
+            const key = JSON.stringify([name, title, caption, page, sha256, baseSha256]);
             const known = items.get(key);
             if (known) {
                 known.sources.push(source);
@@ -227,11 +307,11 @@ async function readPictures(vfi: Vfi, collection: ExtrasCollection, progress: Ex
             }
             const { width, height } = pictureSize(found);
             items.set(key, {
-                ...info, width, height, offset, size: bytes.length, sources: [source],
-                stream: null,
+                name, type, title, caption, page, width, height,
+                ...store(bytes, sha256),
+                base: base ? { name: base.name, ...store(base.bytes, baseSha256) } : null,
+                sources: [source], cues: [], stream: null,
             });
-            chunks.push(bytes.slice());
-            offset += bytes.length;
         }
     }
     const payload = new Uint8Array(offset);
@@ -248,7 +328,8 @@ async function readCutscenes(vfi: Vfi): Promise<ExtrasItem[]> {
     const items: ExtrasItem[] = [];
     for (const { name, stream, subtitleBin, subtitleSbt } of locateCutscenes(vfi))
         items.push({
-            name, type: "audio", title: null, caption: null, width: 0, height: 0,
+            name, type: "audio", title: null, caption: null, page: 0, base: null,
+            width: 0, height: 0,
             offset: 0, size: stream.size, sources: [stream.path],
             cues: subtitleBin && subtitleSbt
                 ? parseFmvSubtitles(await vfi.read(subtitleBin),
@@ -328,7 +409,7 @@ export class ExtrasStore {
             ? await readPictures(this.vfi, collection, progress)
             : { items: await readCutscenes(this.vfi), payload: null };
         const catalog: ExtrasCatalog = {
-            v: 2,
+            v: 3,
             sourceKey: this.cacheKey,
             collection: collection.id,
             payload: payload && await fingerprintBytes(payload),
@@ -355,9 +436,21 @@ export class ExtrasStore {
         return payload.subarray(item.offset, item.offset + item.size);
     }
 
-    decodeTim2(item: ExtrasItem): ImageData {
-        const image = decodeTim2(this.read(item), 0, item.name);
-        return new ImageData(new Uint8ClampedArray(image.rgba), image.width, image.height);
+    /** Decode a TIM2, recolored or font picture. IPC stills need the IPU decoder. */
+    async decode(item: ExtrasItem): Promise<ImageData> {
+        const bytes = this.read(item);
+        const rgba = item.type === "apefnt" ? await decodeFontPage(bytes, item.page, item.name)
+            : item.base ? recolorTim2(this.readBase(item)!, bytes, item.name).rgba
+                : decodeTim2(bytes, 0, item.name).rgba;
+        return new ImageData(new Uint8ClampedArray(rgba), item.width, item.height);
+    }
+
+    /** Original bytes of the texture that a palette recolors. */
+    readBase(item: ExtrasItem): Uint8Array | null {
+        if (!item.base) return null;
+        this.read(item);
+        const { offset, size } = item.base;
+        return this.current!.payload!.subarray(offset, offset + size);
     }
 
     /** Decoded cutscene audio; null when it needs the ISO. */
@@ -397,8 +490,10 @@ function typeLabel(type: number): string {
     return IMAGE_TYPE_LABELS[type] ?? `type ${type}`;
 }
 
-/** Values stored in the item's own header. `bytes` is the picture's original file. */
-export function extrasDetails(item: ExtrasItem, bytes: Uint8Array | null): [string, string][] {
+/** Values stored in the item's own header. `bytes` is the picture's original file, and
+ *  `base` the texture that a palette recolors. */
+export function extrasDetails(item: ExtrasItem, bytes: Uint8Array | null,
+                              base: Uint8Array | null = null): [string, string][] {
     if (item.stream) {
         const header = item.stream;
         return [
@@ -428,6 +523,29 @@ export function extrasDetails(item: ExtrasItem, bytes: Uint8Array | null): [stri
             ["DMA qwords", String(ipc.qwordCount)],
             ["Frame data", byteCount(ipc.frameDataSize)],
             ["Qword padding", byteCount(ipc.paddingSize)],
+            ["Source bytes", byteCount(item.size)],
+        ];
+    }
+    if (item.type === "apefnt") {
+        const font = inspectFont(bytes, item.name);
+        return [
+            ["Format", "APEFNT"],
+            ["Font", font.name],
+            ["Character set", font.charset],
+            ["Page", `${item.page + 1} of ${font.pageCount}`],
+            ["Dimensions", `${font.width} × ${font.height}`],
+            ["Source bytes", byteCount(item.size)],
+        ];
+    }
+    if (item.base && base) {
+        const palette = inspectClt2(bytes, item.name);
+        const texture = inspectTim2(base, item.base.name)[0]!;
+        return [
+            ["Format", "CLT2"],
+            ["Recolors", item.base.name],
+            ["Dimensions", `${texture.width} × ${texture.height}`],
+            ["Pixel format", typeLabel(texture.imageType)],
+            ["Palette", `${palette.colorCount} colors, ${typeLabel(palette.clutType & 0x3f)}`],
             ["Source bytes", byteCount(item.size)],
         ];
     }

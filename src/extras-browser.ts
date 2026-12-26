@@ -101,7 +101,7 @@ export class ExtrasBrowser {
         $<HTMLInputElement>("extras-iso").onchange = () => void this.#reconnectIso();
         this.#thumbnails = new IntersectionObserver(entries => {
             for (const entry of entries)
-                if (entry.isIntersecting) this.#drawThumbnail(entry.target as HTMLCanvasElement);
+                if (entry.isIntersecting) void this.#drawThumbnail(entry.target as HTMLCanvasElement);
         }, { root: $("extras-list"), rootMargin: "200px" });
         this.#updateActions();
     }
@@ -274,7 +274,7 @@ export class ExtrasBrowser {
             const button = element("button");
             button.type = "button";
             button.dataset.extrasIndex = String(index);
-            if (item.type === "tm2") {
+            if (item.type !== "ipc" && item.type !== "audio") {
                 const thumbnail = element("canvas");
                 thumbnail.dataset.index = String(index);
                 button.append(thumbnail);
@@ -299,13 +299,13 @@ export class ExtrasBrowser {
             rows[index]?.classList.toggle("selected", item === this.#selected);
     }
 
-    #drawThumbnail(canvas: HTMLCanvasElement): void {
+    async #drawThumbnail(canvas: HTMLCanvasElement): Promise<void> {
         this.#thumbnails.unobserve(canvas);
         const item = this.#visible[Number(canvas.dataset.index)];
         if (!item || !this.#store) return;
         try {
             const full = document.createElement("canvas");
-            drawImage(full, this.#store.decodeTim2(item));
+            drawImage(full, await this.#store.decode(item));
             const scale = Math.min(1, 96 / Math.max(full.width, full.height));
             canvas.width = Math.max(1, Math.round(full.width * scale));
             canvas.height = Math.max(1, Math.round(full.height * scale));
@@ -322,7 +322,8 @@ export class ExtrasBrowser {
         const generation = this.#selectGeneration;
         this.#selected = item;
         this.#markSelected();
-        this.#renderInspector(item, item.type === "audio" ? null : store.read(item));
+        this.#renderInspector(item, item.type === "audio" ? extrasDetails(item, null)
+            : extrasDetails(item, store.read(item), store.readBase(item)));
         this.#setState(item.type === "audio" ? `Decoding ${item.name}…` : "");
         try {
             if (item.type === "audio") {
@@ -367,17 +368,17 @@ export class ExtrasBrowser {
 
     async #decode(store: ExtrasStore, item: ExtrasItem,
                   decoder?: StagePreviewDecoder): Promise<ImageData> {
-        if (item.type === "tm2") return store.decodeTim2(item);
+        if (item.type !== "ipc") return store.decode(item);
         return (decoder ?? (this.#decoder ??= new StagePreviewDecoder()))
             .decode(store.read(item), item.name);
     }
 
-    #renderInspector(item: ExtrasItem, bytes: Uint8Array | null): void {
+    #renderInspector(item: ExtrasItem, details: [string, string][]): void {
         const nodes: HTMLElement[] = [];
         if (item.title) nodes.push(element("h3", item.title));
         if (item.caption) nodes.push(element("p", item.caption));
         const facts = element("dl");
-        const rows: [string, string][] = [["Name", item.name], ...extrasDetails(item, bytes)];
+        const rows: [string, string][] = [["Name", item.name], ...details];
         rows.push([item.sources.length > 1 ? `Found in ${item.sources.length} places` : "Source",
                    item.sources.join("\n")]);
         for (const [label, value] of rows) {
@@ -441,6 +442,9 @@ export class ExtrasBrowser {
                 else
                     download((await store.readWav(item))!, name, "audio/wav");
             } else {
+                /* The original of a font page is the whole font. */
+                if (kind === "source" && item.type === "apefnt")
+                    name = name.replace(/_\d+\.$/, ".");
                 name += kind === "source" ? item.type : "png";
                 if (kind === "source")
                     download(store.read(item).slice(), name, "application/octet-stream");

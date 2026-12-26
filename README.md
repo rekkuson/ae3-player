@@ -18,7 +18,7 @@ keeps extracted assets in private browser storage, and includes no game data.
 | FMV | Original MPEG-2 playback at the authored cadence, selectable audio and caption languages, seeking, source and master archives, lossless MKV, and fast MP4 export |
 | Images | TIM2 textures and sprite sheets from direct files and PCK packages; PNG and byte-exact source export |
 | Stage previews | Every localized IPC archive and its TIM2 title art; source/language selection; separate, composite, and source exports |
-| Extras | Shop gallery with titles and captions, monkey stage pictures, monkey book backgrounds and textures, theater screens, cutscene and effect textures; cutscene audio with captions; PNG, WAV, SRT, and source export |
+| Extras | Shop gallery with titles and captions, monkey stage pictures, monkey book backgrounds and textures, theater screens, cutscene and effect textures, alternate texture colors, fonts; cutscene audio with captions; PNG, WAV, SRT, and source export |
 | 3D | I3D models, TIM2 materials, authored RGBA, skeletal animation, and collision; monkey book characters assembled from their parts; cutscene models; interactive preview and GLB or source export; lighting remains an approximation |
 | Disc report | Reproducible local compatibility scan for images, effect banks, and FMV metadata; complete JSON and Markdown table output |
 
