@@ -77,7 +77,7 @@ export class ExtrasBrowser {
         this.#hooks = hooks;
         const source = $<HTMLSelectElement>("extras-collection");
         source.replaceChildren(...EXTRAS_COLLECTIONS.map(collection =>
-            new Option(collection.label, collection.id)));
+            new Option(collection.label.toUpperCase(), collection.id)));
         source.onchange = () => {
             this.#collection = EXTRAS_COLLECTIONS.find(collection =>
                 collection.id === source.value)!;
@@ -289,7 +289,7 @@ export class ExtrasBrowser {
             return row;
         }));
         $("extras-count").textContent = items.length
-            ? `${this.#visible.length} / ${items.length}` : "—";
+            ? `${this.#visible.length.toLocaleString()} of ${items.length.toLocaleString()} items` : "";
         this.#markSelected();
     }
 

@@ -1976,7 +1976,7 @@ button.ex-row:disabled {
         display: block;
         margin-inline-start: 0;
     }
-    #fmv-search, #image-search {
+    #fmv-search, #image-search, #extras-search {
         font-size: 16px;
     }
     #fmv-main {
@@ -2395,15 +2395,36 @@ button.ex-row:disabled {
 #extras-view[hidden], #extras-main[hidden], #extras-setup[hidden],
 #extras-workspace[hidden], #extras-canvas[hidden], #extras-audio[hidden],
 .extras-pick[hidden] { display: none; }
-#extras-count { color: var(--accent); font-variant-numeric: tabular-nums; }
 #extras-search {
+    width: calc(100% - 28px);
     margin: 0 14px 8px;
-    padding: 6px 8px;
+    padding: 8px 9px;
+    color: var(--text);
+    background: var(--bg);
+    border: 1px solid var(--panel-hi);
+    border-radius: 3px;
+    font: inherit;
+    outline: none;
+}
+#extras-search:focus { border-color: var(--accent); }
+#extras-collection {
+    min-height: 32px;
+    margin: 0 14px 7px;
+    padding: 5px 7px;
     border: 1px solid var(--panel-hi);
     border-radius: 3px;
     color: var(--text);
     background: var(--bg);
     font: inherit;
+    font-size: 9px;
+}
+#extras-count {
+    min-height: 17px;
+    padding: 0 14px 6px;
+    color: var(--dim);
+    font-size: 8px;
+    font-variant-numeric: tabular-nums;
+    letter-spacing: 0.04em;
 }
 #extras-list {
     flex: 1;

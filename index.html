@@ -93,14 +93,11 @@
         <ul id="stage-preview-list" aria-label="Stage previews"></ul>
       </div>
       <div id="extras-view" hidden>
-        <div class="source-filter">
-          <label class="search-label" for="extras-collection">COLLECTION</label>
-          <select id="extras-collection"></select>
-        </div>
-        <label class="search-label" for="extras-search">FILTER
-          <strong id="extras-count">—</strong></label>
+        <label class="search-label" for="extras-search">FILTER EXTRAS</label>
         <input id="extras-search" type="search" placeholder="name, title, caption, source"
           spellcheck="false" autocomplete="off" />
+        <select id="extras-collection" aria-label="Extras collection"></select>
+        <div id="extras-count" aria-live="polite"></div>
         <ul id="extras-list" aria-label="Items in this collection"></ul>
       </div>
       <div id="modelview" hidden>
