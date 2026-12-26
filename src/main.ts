@@ -36,6 +36,7 @@ import {
 import type { MovieEntry, MovieExportKind } from "./movies.ts";
 import {
     filterImageEntries,
+    IMAGE_TYPE_LABELS,
     imageEntries,
     imageExportPath,
     imagePng,
@@ -870,10 +871,6 @@ function exitFmvFullscreen(): boolean {
 }
 
 /* ---- image and sprite gallery ------------------------------------------ */
-const IMAGE_TYPE_LABELS: Record<number, string> = {
-    1: "RGBA16", 2: "RGB24", 3: "RGBA32", 4: "IDTEX4", 5: "IDTEX8",
-};
-
 function updateImageActions(): void {
     const disabled = imageSelected === null || imageExporting;
     $<HTMLButtonElement>("image-export-png").disabled = disabled;

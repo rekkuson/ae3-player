@@ -14,9 +14,11 @@ import {
     locateShopGalleries,
     openDisc,
     OpfsCache,
+    parseFmvHeader,
     parseFmvSubtitles,
     readNestedAssets,
     readShopGallery,
+    type FmvHeader,
     type SubtitleCue,
     type Vfi,
     type VfiEntry,
@@ -25,6 +27,7 @@ import {
     contentFingerprintMatches, fingerprintBytes, isContentFingerprint,
     type ContentFingerprint,
 } from "./content-identity.ts";
+import { IMAGE_TYPE_LABELS } from "./images.ts";
 import { assertAttachedDiscIdentity, assertCacheSourceIdentity } from "./disc-identity.ts";
 
 export type ExtrasType = "tm2" | "ipc" | "audio";
@@ -44,10 +47,12 @@ export interface ExtrasItem {
     /** Every place on the disc that holds this exact file. */
     sources: string[];
     cues: SubtitleCue[];
+    /** Source stream header; null for pictures. */
+    stream: FmvHeader | null;
 }
 
 export interface ExtrasCatalog {
-    v: 1;
+    v: 2;
     sourceKey: string;
     collection: string;
     /** Null when the items are not stored in a payload file. */
@@ -55,9 +60,11 @@ export interface ExtrasCatalog {
     items: ExtrasItem[];
 }
 
+const STREAM_HEADER_SIZE = 0x800;
+
 export type ExtrasProgress = (done: number, total: number) => void;
 
-interface FoundItem extends Omit<ExtrasItem, "width" | "height" | "offset" | "size" | "sources"> {
+interface FoundItem extends Omit<ExtrasItem, "width" | "height" | "offset" | "size" | "sources" | "stream"> {
     source: string;
     bytes: Uint8Array;
 }
@@ -155,6 +162,17 @@ function isCue(value: unknown): value is SubtitleCue {
         && typeof cue.text === "string";
 }
 
+const STREAM_FIELDS = [
+    "fields", "groups", "sampleRate", "channels", "interleave", "audioBlock",
+    "preload", "audioBytes",
+] as const;
+
+function isStream(value: unknown): value is FmvHeader {
+    if (value === null || typeof value !== "object") return false;
+    const header = value as Record<string, unknown>;
+    return hasIntegers(header, STREAM_FIELDS) && typeof header.fieldRate === "number";
+}
+
 function isItem(value: unknown, payloadBytes: number | null): value is ExtrasItem {
     if (value === null || typeof value !== "object") return false;
     const item = value as Partial<ExtrasItem>;
@@ -167,14 +185,15 @@ function isItem(value: unknown, payloadBytes: number | null): value is ExtrasIte
         && (payloadBytes === null || item.offset! + item.size! <= payloadBytes)
         && Array.isArray(item.sources) && item.sources.length > 0
         && item.sources.every(source => typeof source === "string")
-        && Array.isArray(item.cues) && item.cues.every(isCue);
+        && Array.isArray(item.cues) && item.cues.every(isCue)
+        && (payloadBytes === null ? isStream(item.stream) : item.stream === null);
 }
 
 function isCatalog(value: unknown, sourceKey: string,
                    collection: ExtrasCollection): value is ExtrasCatalog {
     if (value === null || typeof value !== "object") return false;
     const catalog = value as Partial<ExtrasCatalog>;
-    if (catalog.v !== 1 || catalog.sourceKey !== sourceKey
+    if (catalog.v !== 2 || catalog.sourceKey !== sourceKey
             || catalog.collection !== collection.id || !Array.isArray(catalog.items))
         return false;
     if (collection.read ? !isContentFingerprint(catalog.payload) : catalog.payload !== null)
@@ -209,6 +228,7 @@ async function readPictures(vfi: Vfi, collection: ExtrasCollection, progress: Ex
             const { width, height } = pictureSize(found);
             items.set(key, {
                 ...info, width, height, offset, size: bytes.length, sources: [source],
+                stream: null,
             });
             chunks.push(bytes.slice());
             offset += bytes.length;
@@ -234,6 +254,8 @@ async function readCutscenes(vfi: Vfi): Promise<ExtrasItem[]> {
                 ? parseFmvSubtitles(await vfi.read(subtitleBin),
                                     await vfi.read(subtitleSbt), name)
                 : [],
+            stream: parseFmvHeader(
+                await vfi.src.read(vfi.byteOffset(stream), STREAM_HEADER_SIZE), name),
         });
     return items;
 }
@@ -306,7 +328,7 @@ export class ExtrasStore {
             ? await readPictures(this.vfi, collection, progress)
             : { items: await readCutscenes(this.vfi), payload: null };
         const catalog: ExtrasCatalog = {
-            v: 1,
+            v: 2,
             sourceKey: this.cacheKey,
             collection: collection.id,
             payload: payload && await fingerprintBytes(payload),
@@ -361,6 +383,67 @@ export class ExtrasStore {
         }
         return wav;
     }
+}
+
+function hex(value: number, width: number): string {
+    return `0x${value.toString(16).toUpperCase().padStart(width, "0")}`;
+}
+
+function byteCount(value: number): string {
+    return `${value.toLocaleString("en-US")} (${hex(value, 0)})`;
+}
+
+function typeLabel(type: number): string {
+    return IMAGE_TYPE_LABELS[type] ?? `type ${type}`;
+}
+
+/** Values stored in the item's own header. `bytes` is the picture's original file. */
+export function extrasDetails(item: ExtrasItem, bytes: Uint8Array | null): [string, string][] {
+    if (item.stream) {
+        const header = item.stream;
+        return [
+            ["Codec", "PS-ADPCM"],
+            ["Channels", String(header.channels)],
+            ["Sample rate", `${header.sampleRate} Hz`],
+            ["Interleave", byteCount(header.interleave)],
+            ["Audio block", byteCount(header.audioBlock)],
+            ["Preload", byteCount(header.preload)],
+            ["Compressed audio", byteCount(header.audioBytes)],
+            ["Fields", `${header.fields} at ${header.fieldRate} Hz`],
+            ["Groups", String(header.groups)],
+            ["Captions", String(item.cues.length)],
+            [".str size", byteCount(item.size)],
+        ];
+    }
+    if (!bytes) return [];
+    if (item.type === "ipc") {
+        const ipc = inspectIpc(bytes, item.name);
+        return [
+            ["Format", "IPC"],
+            ["Dimensions", `${ipc.width} × ${ipc.height}`],
+            ["Version", hex(ipc.version, 4)],
+            ["Format code", hex(ipc.format, 4)],
+            ["IPU control", hex(ipc.control, 4)],
+            ["Decode command", hex(ipc.decodeCommand, 2)],
+            ["DMA qwords", String(ipc.qwordCount)],
+            ["Frame data", byteCount(ipc.frameDataSize)],
+            ["Qword padding", byteCount(ipc.paddingSize)],
+            ["Source bytes", byteCount(item.size)],
+        ];
+    }
+    const pictures = inspectTim2(bytes, item.name);
+    const picture = pictures[0]!;
+    return [
+        ["Format", "TIM2"],
+        ["Pictures", String(pictures.length)],
+        ["Dimensions", `${picture.width} × ${picture.height}`],
+        ["Pixel format", typeLabel(picture.imageType)],
+        ...(picture.colorCount > 0 ? [
+            ["Palette", `${picture.colorCount} colors, ${typeLabel(picture.clutType & 0x3f)}`],
+        ] as [string, string][] : []),
+        ["Mipmap levels", String(picture.mipmapCount)],
+        ["Source bytes", byteCount(item.size)],
+    ];
 }
 
 /** Unique, path-safe export names in item order. */

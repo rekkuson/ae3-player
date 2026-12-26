@@ -64,6 +64,11 @@ export interface ImageEntry {
     imageType: number;
 }
 
+/** TIM2 pixel storage names; palettes use the first three. */
+export const IMAGE_TYPE_LABELS: Record<number, string> = {
+    1: "RGBA16", 2: "RGB24", 3: "RGBA32", 4: "IDTEX4", 5: "IDTEX8",
+};
+
 export type ImageProgress = (done: number, total: number, path: string) => void;
 export type ImageRoleFilter = "all" | ImageRole;
 export type ImageSortDirection = "asc" | "desc";

@@ -1,6 +1,7 @@
 import { download } from "./export.ts";
 import {
     EXTRAS_COLLECTIONS,
+    extrasDetails,
     extrasFileNames,
     type ExtrasCatalog,
     type ExtrasCollection,
@@ -321,7 +322,7 @@ export class ExtrasBrowser {
         const generation = this.#selectGeneration;
         this.#selected = item;
         this.#markSelected();
-        this.#renderInspector(item);
+        this.#renderInspector(item, item.type === "audio" ? null : store.read(item));
         this.#setState(item.type === "audio" ? `Decoding ${item.name}…` : "");
         try {
             if (item.type === "audio") {
@@ -371,16 +372,12 @@ export class ExtrasBrowser {
             .decode(store.read(item), item.name);
     }
 
-    #renderInspector(item: ExtrasItem): void {
+    #renderInspector(item: ExtrasItem, bytes: Uint8Array | null): void {
         const nodes: HTMLElement[] = [];
         if (item.title) nodes.push(element("h3", item.title));
         if (item.caption) nodes.push(element("p", item.caption));
         const facts = element("dl");
-        const rows: [string, string][] = [["Name", item.name]];
-        if (item.type !== "audio")
-            rows.push(["Format", item.type.toUpperCase()],
-                      ["Size", `${item.width}×${item.height}`],
-                      ["Bytes", item.size.toLocaleString("en-US")]);
+        const rows: [string, string][] = [["Name", item.name], ...extrasDetails(item, bytes)];
         rows.push([item.sources.length > 1 ? `Found in ${item.sources.length} places` : "Source",
                    item.sources.join("\n")]);
         for (const [label, value] of rows) {

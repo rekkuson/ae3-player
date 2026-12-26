@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import {
-    EXTRAS_COLLECTIONS, extrasFileNames, ExtrasStore,
+    EXTRAS_COLLECTIONS, extrasDetails, extrasFileNames, ExtrasStore,
     type ExtrasCollection, type ExtrasItem,
 } from "../src/extras.ts";
 import type { OpfsCache, Vfi, VfiEntry } from "../src/vendor/extract/index.ts";
@@ -121,4 +121,14 @@ test("extras: export names are unique and path-safe", () => {
     const items = ["a", "A", "../b c", "a"].map(name => ({ name }) as ExtrasItem);
     assert.deepEqual(extrasFileNames(items, "png"),
                      ["a.png", "A_2.png", ".._b_c.png", "a_3.png"]);
+});
+
+test("extras: details come from the source header", async () => {
+    const store = new ExtrasStore(null, makeVfi(files).vfi, "disc");
+    const item = (await store.open(collection("effect-textures")))!.items[0]!;
+    /* The fixture is a direct-color picture, so no palette row is shown. */
+    assert.deepEqual(extrasDetails(item, store.read(item)), [
+        ["Format", "TIM2"], ["Pictures", "1"], ["Dimensions", "1 × 1"],
+        ["Pixel format", "RGBA32"], ["Mipmap levels", "1"], ["Source bytes", "68 (0x44)"],
+    ]);
 });
