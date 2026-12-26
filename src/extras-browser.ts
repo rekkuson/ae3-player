@@ -56,6 +56,14 @@ function clock(seconds: number): string {
     return `${Math.floor(whole / 60)}:${String(whole % 60).padStart(2, "0")}`;
 }
 
+type ExtrasView = "grid" | "list";
+
+const COLLATOR = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" });
+
+const FORMAT_LABELS: Record<ExtrasItem["type"], string> = {
+    tm2: "TIM2", ipc: "IPC", cl2: "CLT2", apefnt: "APEFNT", audio: "PS-ADPCM",
+};
+
 export class ExtrasBrowser {
     readonly #hooks: ExtrasBrowserHooks;
     readonly #thumbnails: IntersectionObserver;
@@ -66,6 +74,11 @@ export class ExtrasBrowser {
     #selected: ExtrasItem | null = null;
     #image: ImageData | null = null;
     #decoder: StagePreviewDecoder | null = null;
+    /* Separate, because each decoder cancels its previous request. */
+    #thumbnailDecoder: StagePreviewDecoder | null = null;
+    #thumbnailQueue: Promise<void> = Promise.resolve();
+    #view: ExtrasView = "grid";
+    #ascending = true;
     #audioUrl: string | null = null;
     #loadGeneration = 0;
     #selectGeneration = 0;
@@ -84,6 +97,21 @@ export class ExtrasBrowser {
             void this.#load();
         };
         $<HTMLInputElement>("extras-search").oninput = () => this.#renderList();
+        $("extras-sort").onclick = () => {
+            this.#ascending = !this.#ascending;
+            this.#updateSortButton();
+            this.#renderList();
+        };
+        this.#updateSortButton();
+        $("extras-view-switch").onclick = event => {
+            const button = (event.target as Element).closest<HTMLElement>("[data-extras-view]");
+            if (!button) return;
+            this.#view = button.dataset.extrasView as ExtrasView;
+            for (const option of $("extras-view-switch").children as Iterable<HTMLElement>)
+                option.setAttribute("aria-pressed",
+                                    String(option.dataset.extrasView === this.#view));
+            this.#renderList();
+        };
         $("extras-list").onclick = event => {
             const row = (event.target as Element).closest<HTMLElement>("[data-extras-index]");
             const item = this.#visible[Number(row?.dataset.extrasIndex ?? -1)];
@@ -101,7 +129,12 @@ export class ExtrasBrowser {
         $<HTMLInputElement>("extras-iso").onchange = () => void this.#reconnectIso();
         this.#thumbnails = new IntersectionObserver(entries => {
             for (const entry of entries)
-                if (entry.isIntersecting) void this.#drawThumbnail(entry.target as HTMLCanvasElement);
+                if (entry.isIntersecting) {
+                    const canvas = entry.target as HTMLCanvasElement;
+                    this.#thumbnails.unobserve(canvas);
+                    this.#thumbnailQueue = this.#thumbnailQueue.then(
+                        () => this.#drawThumbnail(canvas));
+                }
         }, { root: $("extras-list"), rootMargin: "200px" });
         this.#updateActions();
     }
@@ -110,6 +143,12 @@ export class ExtrasBrowser {
         if (this.#store === store) return;
         this.#store = store;
         this.#reset();
+        for (const collection of EXTRAS_COLLECTIONS) {
+            this.#showCount(collection, null);
+            void store.count(collection).then(count => {
+                if (this.#store === store && count !== null) this.#showCount(collection, count);
+            });
+        }
         if (this.#open) void this.#load();
     }
 
@@ -130,6 +169,8 @@ export class ExtrasBrowser {
         this.#thumbnails.disconnect();
         this.#decoder?.dispose();
         this.#decoder = null;
+        this.#thumbnailDecoder?.dispose();
+        this.#thumbnailDecoder = null;
     }
 
     snapshot(): object {
@@ -137,6 +178,8 @@ export class ExtrasBrowser {
             collection: this.#collection.id,
             items: this.#catalog?.items.length ?? null,
             visible: this.#visible.length,
+            view: this.#view,
+            sort: this.#ascending ? "asc" : "desc",
             selected: this.#selected?.name ?? null,
             decoded: this.#image && [this.#image.width, this.#image.height],
             loading: this.#loading !== null,
@@ -177,6 +220,22 @@ export class ExtrasBrowser {
             default:
                 return false;
         }
+    }
+
+    /** Counts are known once a collection has been read from the disc. */
+    #showCount(collection: ExtrasCollection, count: number | null): void {
+        const option = $<HTMLSelectElement>("extras-collection")
+            .options[EXTRAS_COLLECTIONS.indexOf(collection)]!;
+        option.textContent = collection.label.toUpperCase()
+            + (count === null ? "" : ` · ${count.toLocaleString()}`);
+    }
+
+    #updateSortButton(): void {
+        const [now, next] = this.#ascending ? ["A to Z", "Z to A"] : ["Z to A", "A to Z"];
+        const button = $("extras-sort");
+        button.textContent = this.#ascending ? "A–Z" : "Z–A";
+        button.setAttribute("aria-label", `Extras sorted by name ${now}; activate for ${next}`);
+        button.title = `Sorted by name ${now}; click to reverse`;
     }
 
     #reset(): void {
@@ -226,7 +285,9 @@ export class ExtrasBrowser {
         const isCurrent = (): boolean => generation === this.#loadGeneration;
         this.#loading = collection;
         $("extras-title").textContent = collection.label.toUpperCase();
-        $("extras-description").textContent = collection.description;
+        $("extras-kicker").textContent = "EXTRAS";
+        /* Audio has no picture to show in a grid. */
+        $("extras-view-switch").hidden = !collection.read;
         this.#setup(`Reading ${collection.label.toLowerCase()}…`, { progress: null });
         try {
             const catalog = await store.open(collection, (done, total) => {
@@ -240,6 +301,7 @@ export class ExtrasBrowser {
                             { reconnect: true });
                 return;
             }
+            this.#showCount(collection, catalog.items.length);
             if (catalog.items.length === 0) {
                 this.#setup("This disc does not have this collection.");
                 return;
@@ -247,7 +309,7 @@ export class ExtrasBrowser {
             this.#catalog = catalog;
             this.#setup("");
             this.#renderList();
-            this.#hooks.status(`${collection.label} · ${catalog.items.length} items`);
+            this.#hooks.status(`${catalog.items.length} items · ${collection.description}`);
             void this.#select(this.#visible[0] ?? catalog.items[0]!);
         } catch (cause) {
             if (!isCurrent()) return;
@@ -265,26 +327,34 @@ export class ExtrasBrowser {
         this.#visible = items.filter(item =>
             [item.name, item.title, item.caption, ...item.sources,
              ...item.cues.map(cue => cue.text)]
-                .some(text => text?.toLowerCase().includes(query)));
+                .some(text => text?.toLowerCase().includes(query)))
+            .sort((left, right) => (this.#ascending ? 1 : -1)
+                * COLLATOR.compare(left.title ?? left.name, right.title ?? right.name));
+        const view = this.#collection.read ? this.#view : "list";
         this.#thumbnails.disconnect();
         const list = $("extras-list");
         list.scrollTop = 0;
+        list.className = `image-${view}`;
         list.replaceChildren(...this.#visible.map((item, index) => {
-            const row = element("li", "", "extras-row");
+            const row = element("li", "", `extras-row image-row image-${view}-row`);
             const button = element("button");
             button.type = "button";
             button.dataset.extrasIndex = String(index);
-            if (item.type !== "ipc" && item.type !== "audio") {
-                const thumbnail = element("canvas");
-                thumbnail.dataset.index = String(index);
-                button.append(thumbnail);
-                this.#thumbnails.observe(thumbnail);
-            }
-            const label = element("span");
+            const size = item.type === "audio" ? `${item.cues.length} captions`
+                : `${item.width}×${item.height}`;
+            button.title = `${item.sources[0]} · ${size}`;
+            const label = element("span", "", "image-row-copy");
             label.append(element("strong", item.title ?? item.name),
-                         element("small", item.type === "audio" ? `${item.cues.length} captions`
-                             : `${item.width}×${item.height}`));
-            button.append(label);
+                         element("small", view === "grid" ? size : item.sources[0]));
+            if (view === "grid") {
+                const thumbnail = element("canvas", "", "image-thumbnail");
+                thumbnail.dataset.index = String(index);
+                thumbnail.setAttribute("aria-hidden", "true");
+                button.append(thumbnail, label);
+                this.#thumbnails.observe(thumbnail);
+            } else {
+                button.append(label, element("span", size, "image-size"));
+            }
             row.append(button);
             return row;
         }));
@@ -300,17 +370,21 @@ export class ExtrasBrowser {
     }
 
     async #drawThumbnail(canvas: HTMLCanvasElement): Promise<void> {
-        this.#thumbnails.unobserve(canvas);
         const item = this.#visible[Number(canvas.dataset.index)];
-        if (!item || !this.#store) return;
+        if (!item || !this.#store || !canvas.isConnected) return;
         try {
             const full = document.createElement("canvas");
-            drawImage(full, await this.#store.decode(item));
-            const scale = Math.min(1, 96 / Math.max(full.width, full.height));
+            const decoder = item.type === "ipc"
+                ? this.#thumbnailDecoder ??= new StagePreviewDecoder() : undefined;
+            drawImage(full, await this.#decode(this.#store, item, decoder));
+            const scale = Math.min(112 / full.width, 84 / full.height, 1);
             canvas.width = Math.max(1, Math.round(full.width * scale));
             canvas.height = Math.max(1, Math.round(full.height * scale));
             canvas.getContext("2d")?.drawImage(full, 0, 0, canvas.width, canvas.height);
+            canvas.classList.add("ready");
         } catch (cause) {
+            if (cause instanceof StagePreviewDecodeCancelledError || !canvas.isConnected) return;
+            canvas.classList.add("failed");
             console.warn(`thumbnail failed for ${item.name}`, cause);
         }
     }
@@ -321,6 +395,7 @@ export class ExtrasBrowser {
         this.#clearSelection();
         const generation = this.#selectGeneration;
         this.#selected = item;
+        $("extras-kicker").textContent = `EXTRAS / ${FORMAT_LABELS[item.type]}`;
         this.#markSelected();
         this.#renderInspector(item, item.type === "audio" ? extrasDetails(item, null)
             : extrasDetails(item, store.read(item), store.readBase(item)));
@@ -409,11 +484,11 @@ export class ExtrasBrowser {
         const audio = !this.#collection.read;
         const ready = !this.#exporting && (audio ? this.#audioUrl !== null : this.#image !== null);
         const converted = $<HTMLButtonElement>("extras-export");
-        converted.textContent = audio ? "WAV" : "PNG";
+        converted.textContent = audio ? "EXPORT WAV" : "EXPORT PNG";
         converted.disabled = !ready;
         const source = $<HTMLButtonElement>("extras-export-source");
-        source.textContent = audio ? "CAPTIONS .SRT"
-            : `ORIGINAL .${(this.#selected?.type ?? "tm2").toUpperCase()}`;
+        source.textContent = audio ? "EXPORT .SRT"
+            : `EXPORT .${(this.#selected?.type ?? "tm2").toUpperCase()}`;
         source.disabled = !ready || (audio && !this.#selected?.cues.length);
         const all = $<HTMLButtonElement>("extras-export-all");
         all.hidden = audio;
@@ -451,7 +526,7 @@ export class ExtrasBrowser {
                 else
                     download(await pngBytes(this.#image!), name, "image/png");
             }
-            this.#hooks.status(`Exported ${name}`);
+            this.#hooks.status(`EXPORTED ${name}`);
         } catch (cause) {
             this.#hooks.status(this.#hooks.friendlyError(cause), true);
         } finally {

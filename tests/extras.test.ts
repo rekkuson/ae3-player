@@ -88,6 +88,8 @@ test("extras: a cached collection opens without the ISO", async () => {
     const { cache } = makeCache();
     await new ExtrasStore(cache, makeVfi(files).vfi, "disc").open(collection("effect-textures"));
     const resumed = new ExtrasStore(cache, null, "disc");
+    assert.equal(await resumed.count(collection("effect-textures")), 3);
+    assert.equal(await resumed.count(collection("shop-gallery")), null);
     const catalog = await resumed.open(collection("effect-textures"));
     assert.deepEqual(resumed.read(catalog!.items[0]!), makeTim2(1));
     assert.equal(await resumed.open(collection("shop-gallery")), null);

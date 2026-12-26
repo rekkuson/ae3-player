@@ -96,7 +96,14 @@
         <label class="search-label" for="extras-search">FILTER EXTRAS</label>
         <input id="extras-search" type="search" placeholder="name, title, caption, source"
           spellcheck="false" autocomplete="off" />
-        <select id="extras-collection" aria-label="Extras collection"></select>
+        <div id="extras-browser-controls">
+          <select id="extras-collection" aria-label="Extras collection"></select>
+          <button id="extras-sort" type="button">A–Z</button>
+          <div id="extras-view-switch" role="group" aria-label="Extras display">
+            <button type="button" data-extras-view="grid" aria-pressed="true">GRID</button>
+            <button type="button" data-extras-view="list" aria-pressed="false">LIST</button>
+          </div>
+        </div>
         <div id="extras-count" aria-live="polite"></div>
         <ul id="extras-list" aria-label="Items in this collection"></ul>
       </div>
@@ -523,14 +530,14 @@
       <section id="extras-main" hidden>
         <header id="extras-head">
           <div>
+            <span id="extras-kicker" class="image-kicker">EXTRAS</span>
             <h2 id="extras-title">EXTRAS</h2>
-            <p id="extras-description"></p>
           </div>
           <div id="extras-actions">
-            <button id="extras-export" type="button" disabled>PNG</button>
-            <button id="extras-export-source" type="button" disabled>ORIGINAL .TM2</button>
+            <button id="extras-export" type="button" disabled>EXPORT PNG</button>
+            <button id="extras-export-source" type="button" disabled>EXPORT .TM2</button>
             <button id="extras-export-all" type="button"
-              title="Export every picture in this collection" disabled>ALL PNG (.ZIP)</button>
+              title="Export every picture in this collection" disabled>EXPORT ALL PNG</button>
           </div>
         </header>
         <div id="extras-workspace" hidden>

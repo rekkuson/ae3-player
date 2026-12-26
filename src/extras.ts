@@ -160,21 +160,21 @@ export const EXTRAS_COLLECTIONS: readonly ExtrasCollection[] = [
         description: "Pictures sold in the shop, with their titles and captions",
         locate: locateShopGalleries, read: galleryPictures,
     }, {
-        id: "monkey-stages", label: "Monkey stage pictures",
+        id: "monkey-stages", label: "Monkey stages",
         description: "Stage title pictures from the monkey book",
         locate: matching(/\/monkeybook\/viewer\/stage_tm2\.bin$/i), read: nestedPictures,
     }, {
-        id: "monkey-backgrounds", label: "Monkey book backgrounds",
+        id: "monkey-backgrounds", label: "Monkey backgrounds",
         description: "The still behind each monkey in the monkey book",
         locate: matching(/\/monkeybook\/mpack_book\.dat$/i),
         read: (vfi, entry) => nestedPictures(vfi, entry, "ipc"),
     }, {
-        id: "monkey-textures", label: "Monkey book textures",
+        id: "monkey-textures", label: "Monkey textures",
         description: "Textures of the monkey book models",
         locate: matching(/\/monkeybook\/mpack_book\.dat$/i),
         read: (vfi, entry) => nestedPictures(vfi, entry, "tm2"),
     }, {
-        id: "theater", label: "Theater screens and floors",
+        id: "theater", label: "Theater pictures",
         description: "Studio pictures for the movie editor",
         locate: matching(/\/cinema\/static\/str\/studio_sel\.bin$/i), read: nestedPictures,
     }, {
@@ -186,7 +186,7 @@ export const EXTRAS_COLLECTIONS: readonly ExtrasCollection[] = [
         description: "Particle and effect textures",
         locate: matching(/\.eft(?:\.sz)?$/i), read: nestedPictures,
     }, {
-        id: "alternate-colors", label: "Alternate texture colors",
+        id: "alternate-colors", label: "Alternate colors",
         description: "Textures drawn with the spare palettes stored next to them",
         locate: matching(/\.pck(?:\.sz)?$/i), read: recoloredTextures,
     }, {
@@ -371,10 +371,8 @@ export class ExtrasStore {
     private async cached(collection: ExtrasCollection): Promise<boolean> {
         if (!this.cache) return false;
         try {
-            const raw = await this.cache.read(`extras/${collection.id}.json`);
-            if (!raw) return false;
-            const catalog: unknown = JSON.parse(new TextDecoder().decode(raw));
-            if (!isCatalog(catalog, this.cacheKey, collection)) return false;
+            const catalog = await this.readCatalog(collection);
+            if (!catalog) return false;
             let payload: Uint8Array | null = null;
             if (catalog.payload) {
                 payload = await this.cache.read(`extras/${collection.id}.bin`);
@@ -388,6 +386,20 @@ export class ExtrasStore {
             console.warn(`Cached ${collection.id} is unreadable`, error);
             return false;
         }
+    }
+
+    /** Item count of a collection that was opened before; null when unknown. */
+    async count(collection: ExtrasCollection): Promise<number | null> {
+        if (this.current?.catalog.collection === collection.id)
+            return this.current.catalog.items.length;
+        return (await this.readCatalog(collection).catch(() => null))?.items.length ?? null;
+    }
+
+    private async readCatalog(collection: ExtrasCollection): Promise<ExtrasCatalog | null> {
+        const raw = await this.cache?.read(`extras/${collection.id}.json`);
+        if (!raw) return null;
+        const catalog: unknown = JSON.parse(new TextDecoder().decode(raw));
+        return isCatalog(catalog, this.cacheKey, collection) ? catalog : null;
     }
 
     /** Null means the collection is not cached and no ISO is attached.
