@@ -94,6 +94,7 @@ export class ExtrasBrowser {
         source.onchange = () => {
             this.#collection = EXTRAS_COLLECTIONS.find(collection =>
                 collection.id === source.value)!;
+            this.#updateSortButton();
             void this.#load();
         };
         $<HTMLInputElement>("extras-search").oninput = () => this.#renderList();
@@ -231,11 +232,13 @@ export class ExtrasBrowser {
     }
 
     #updateSortButton(): void {
-        const [now, next] = this.#ascending ? ["A to Z", "Z to A"] : ["Z to A", "A to Z"];
+        const [label, order] = this.#collection.gameOrder
+            ? this.#ascending ? ["1–9", "in game order"] : ["9–1", "in reverse game order"]
+            : this.#ascending ? ["A–Z", "by name A to Z"] : ["Z–A", "by name Z to A"];
         const button = $("extras-sort");
-        button.textContent = this.#ascending ? "A–Z" : "Z–A";
-        button.setAttribute("aria-label", `Extras sorted by name ${now}; activate for ${next}`);
-        button.title = `Sorted by name ${now}; click to reverse`;
+        button.textContent = label;
+        button.setAttribute("aria-label", `Extras sorted ${order}; activate to reverse`);
+        button.title = `Sorted ${order}; click to reverse`;
     }
 
     #reset(): void {
@@ -328,8 +331,9 @@ export class ExtrasBrowser {
             [item.name, item.title, item.caption, ...item.sources,
              ...item.cues.map(cue => cue.text)]
                 .some(text => text?.toLowerCase().includes(query)))
-            .sort((left, right) => (this.#ascending ? 1 : -1)
-                * COLLATOR.compare(left.title ?? left.name, right.title ?? right.name));
+            .sort(this.#collection.gameOrder ? () => 0 : (left, right) =>
+                (this.#ascending ? 1 : -1) * COLLATOR.compare(left.name, right.name));
+        if (this.#collection.gameOrder && !this.#ascending) this.#visible.reverse();
         const view = this.#collection.read ? this.#view : "list";
         this.#thumbnails.disconnect();
         const list = $("extras-list");

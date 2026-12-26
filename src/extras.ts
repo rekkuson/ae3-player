@@ -88,6 +88,8 @@ export interface ExtrasCollection {
     id: string;
     label: string;
     description: string;
+    /** Items are read in the order that the game shows them, so keep it. */
+    gameOrder?: true;
     locate(vfi: Vfi): VfiEntry[];
     /** Absent for audio, which is read one stream at a time. */
     read?(vfi: Vfi, entry: VfiEntry): AsyncIterable<FoundItem>;
@@ -158,7 +160,7 @@ export const EXTRAS_COLLECTIONS: readonly ExtrasCollection[] = [
     {
         id: "shop-gallery", label: "Shop gallery",
         description: "Pictures sold in the shop, with their titles and captions",
-        locate: locateShopGalleries, read: galleryPictures,
+        gameOrder: true, locate: locateShopGalleries, read: galleryPictures,
     }, {
         id: "monkey-stages", label: "Monkey stages",
         description: "Stage title pictures from the monkey book",
