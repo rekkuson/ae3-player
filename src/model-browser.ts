@@ -492,7 +492,8 @@ export class ModelBrowser {
             this.action.paused = true;
             this.playing = false;
             this.action.time = time;
-            this.mixer.setTime(time);
+            /* setTime() rewinds the action, and a paused action stays there. */
+            this.mixer.update(0);
             this.updateAnimationUi();
         });
     }
