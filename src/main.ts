@@ -48,6 +48,7 @@ import {
 } from "./images.ts";
 import { decodeTim2 } from "./vendor/extract/index.ts";
 import type { ModelBrowser } from "./model-browser.ts";
+import { ExtrasBrowser } from "./extras-browser.ts";
 import { StagePreviewBrowser } from "./stage-preview-browser.ts";
 import { DiscReportView } from "./disc-report-view.ts";
 
@@ -145,7 +146,7 @@ function ingestViewerLevels(snapshot: Snapshot): void {
 
 /* streams tab */
 type AppTab = "bgm" | "streams" | "se" | "fmv" | "images"
-    | "stage-previews" | "models" | "report";
+    | "stage-previews" | "extras" | "models" | "report";
 let tab: AppTab = "bgm";
 let sCatalog: StreamCatalog | null = null;
 let sMultipleSources = false;
@@ -225,7 +226,16 @@ let sideWidth = DEFAULT_SIDE_WIDTH;
 let modelBrowser: ModelBrowser | null = null;
 let modelBrowserLoading: Promise<ModelBrowser> | null = null;
 let stagePreviewBrowser: StagePreviewBrowser | null = null;
+let extrasBrowser: ExtrasBrowser | null = null;
 let discReportView: DiscReportView | null = null;
+
+function ensureExtrasBrowser(): ExtrasBrowser {
+    extrasBrowser ??= new ExtrasBrowser({
+        status, friendlyError, beforePlay: () => player?.pause(),
+    });
+    if (session) extrasBrowser.setStore(session.extras);
+    return extrasBrowser;
+}
 
 function ensureStagePreviewBrowser(): StagePreviewBrowser {
     stagePreviewBrowser ??= new StagePreviewBrowser({ status, friendlyError });
@@ -587,6 +597,7 @@ const KEYS_FMV = "SPACE play · ↑↓ movie · ENTER play · ←→ seek 5 s ·
     + "· F fullscreen · E exports · ESC exit/cancel · click bar to seek";
 const KEYS_IMAGES = "↑↓ image · ENTER preview · E PNG · X original TM2 · A all PNG";
 const KEYS_STAGE_PREVIEWS = "↑↓ stage · ←→ frame · E preview PNG · X IPC · T TM2 · A stages.bin";
+const KEYS_EXTRAS = "↑↓ item · SPACE play/pause cutscene audio · E PNG or WAV · X original or captions · A all PNG";
 const KEYS_MODELS = "↑↓ asset · ENTER preview · SPACE play/pause animation · "
     + "drag background to orbit · enable ROTATE, then drag center freely or an X/Y/Z ring";
 const KEYS_REPORT = "Check file structure · copy a Markdown summary or the full JSON report";
@@ -1683,6 +1694,7 @@ function switchTab(t: AppTab): void {
     $("tab-fmv").classList.toggle("on", t === "fmv");
     $("tab-images").classList.toggle("on", t === "images");
     $("tab-stage-previews").classList.toggle("on", t === "stage-previews");
+    $("tab-extras").classList.toggle("on", t === "extras");
     $("tab-models").classList.toggle("on", t === "models");
     $("tab-report").classList.toggle("on", t === "report");
     $("songlist").hidden = t !== "bgm";
@@ -1691,18 +1703,20 @@ function switchTab(t: AppTab): void {
     $("fmvview").hidden = t !== "fmv";
     $("imageview").hidden = t !== "images";
     $("stage-preview-view").hidden = t !== "stage-previews";
+    $("extras-view").hidden = t !== "extras";
     $("modelview").hidden = t !== "models";
     $("reportview").hidden = t !== "report";
     $("head").hidden = t !== "bgm";
     $("bar").hidden = t !== "bgm";
     $("stage").hidden = t !== "bgm";
     $("foot-stats").hidden = t === "streams" || t === "fmv" || t === "images"
-        || t === "stage-previews" || t === "models" || t === "report";
+        || t === "stage-previews" || t === "extras" || t === "models" || t === "report";
     $("stream-main").hidden = t !== "streams";
     $("se-main").hidden = t !== "se";
     $("fmv-main").hidden = t !== "fmv";
     $("image-main").hidden = t !== "images";
     $("stage-preview-main").hidden = t !== "stage-previews";
+    $("extras-main").hidden = t !== "extras";
     $("model-main").hidden = t !== "models";
     $("report-main").hidden = t !== "report";
     $("keys").textContent = t === "bgm"
@@ -1717,9 +1731,11 @@ function switchTab(t: AppTab): void {
                         ? KEYS_IMAGES
                         : t === "stage-previews"
                             ? KEYS_STAGE_PREVIEWS
-                            : t === "models"
-                                ? KEYS_MODELS
-                                : KEYS_REPORT;
+                            : t === "extras"
+                                ? KEYS_EXTRAS
+                                : t === "models"
+                                    ? KEYS_MODELS
+                                    : KEYS_REPORT;
     statusWithWarnings(target, t);
     viewerRevision++;
     movieController.setActive(t === "fmv" || viewerChannel === "cinema");
@@ -1740,6 +1756,8 @@ function switchTab(t: AppTab): void {
     }
     if (t === "stage-previews") ensureStagePreviewBrowser().open();
     else stagePreviewBrowser?.close();
+    if (t === "extras") ensureExtrasBrowser().open();
+    else extrasBrowser?.close();
     if (t === "models") {
         void ensureModelBrowser().then(browser => {
             if (session === target && tab === t) return browser.open();
@@ -3202,6 +3220,10 @@ function onKey(e: KeyboardEvent): void {
         return;
     }
     if (tab === "report") return;
+    if (tab === "extras") {
+        if (extrasBrowser?.handleKey(e)) e.preventDefault();
+        return;
+    }
     if (tab === "stage-previews") {
         if (stagePreviewBrowser?.handleKey(e)) e.preventDefault();
         return;
@@ -3892,6 +3914,8 @@ async function performDiscReset(): Promise<void> {
     modelBrowser?.setStore(null);
     stagePreviewBrowser?.dispose();
     stagePreviewBrowser = null;
+    extrasBrowser?.dispose();
+    extrasBrowser = null;
     discReportView?.setStore(null);
     tab = "bgm";
     viewerChannel = "music";
@@ -3921,6 +3945,7 @@ async function enterPlayer(s: DiscSession, ticket: DiscOpenTicket): Promise<void
     session = s;
     modelBrowser?.setStore(s.models);
     stagePreviewBrowser?.setStore(s.stagePreviews);
+    extrasBrowser?.setStore(s.extras);
     discReportView?.setStore(s.report);
     $("picker").hidden = true;
     $("app").hidden = false;
@@ -4112,6 +4137,7 @@ async function main(): Promise<void> {
                      thumbnailQueued: imageThumbnailQueue.length,
                      extracting: imageExtracting, exporting: imageExporting };
         },
+        get extrasState() { return extrasBrowser?.snapshot() ?? null; },
         get stagePreviewState() { return stagePreviewBrowser?.snapshot() ?? null; },
     };
     wirePicker();
@@ -4130,6 +4156,7 @@ async function main(): Promise<void> {
     $("tab-fmv").onclick = () => switchTab("fmv");
     $("tab-images").onclick = () => switchTab("images");
     $("tab-stage-previews").onclick = () => switchTab("stage-previews");
+    $("tab-extras").onclick = () => switchTab("extras");
     $("tab-models").onclick = () => switchTab("models");
     $("tab-report").onclick = () => switchTab("report");
     $("imagelist").addEventListener("click", event => {

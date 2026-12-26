@@ -18,6 +18,7 @@ keeps extracted assets in private browser storage, and includes no game data.
 | FMV | Original MPEG-2 playback at the authored cadence, selectable audio and caption languages, seeking, source and master archives, lossless MKV, and fast MP4 export |
 | Images | TIM2 textures and sprite sheets from direct files and PCK packages; PNG and byte-exact source export |
 | Stage previews | Every localized IPC archive and its TIM2 title art; source/language selection; separate, composite, and source exports |
+| Extras | Shop gallery with titles and captions, monkey stage pictures, monkey book backgrounds and textures, theater screens, cutscene and effect textures; cutscene audio with captions; PNG, WAV, SRT, and source export |
 | 3D | I3D models, TIM2 materials, authored RGBA, skeletal animation, and collision; interactive preview and GLB or source export; lighting remains an approximation |
 | Disc report | Reproducible local compatibility scan for images, effect banks, and FMV metadata; complete JSON and Markdown table output |
 
@@ -73,12 +74,16 @@ using [`ae3-sdk` revision `5b2207e3580ae4cc1d588641f4fe3f898350e501`](https://gi
 
 | Build | Images | Effects | FMV |
 | --- | --- | --- | --- |
-| US retail (`SCUS_975.01`) | Tested: 11,931 textures / 11,950 pictures | Tested: 101 banks | Tested: 22/22 inspected |
+| US retail (`SCUS_975.01`) | Tested: 11,961 textures / 11,980 pictures | Tested: 101 banks | Tested: 22/22 inspected |
 | Japanese demo (`PCPX_966.57`) | Tested: 3,518 textures / 3,527 pictures; 22 declared entries without TIM2 signatures listed | Untested | Untested |
 | Korean retail (`SCKA_200.62`) | Untested | Tested: 101 banks; `boss_specter` inspected | Untested |
 | PAL retail (`SCES_536.42`) | Tested: 25,353 textures / 25,380 pictures; 4 declared non-TIM2 members listed | Tested: 505 banks across 5 languages | Tested: 22 movies / 50 localized caption pairs |
 | PAL beta (2006-02-21; `SCES_536.42`) | Same verified asset archive as retail | Same verified asset archive as retail | 22 movies / 50 localized caption pairs independently inspected |
 | All other builds and regions | Untested | Untested | Untested |
+
+The US image count includes 30 compressed `.tm2.sz` files that earlier versions
+skipped. The other image counts predate that change. The Extras tab has only been
+tested with US retail.
 
 The Images tab reports package members that are declared as TIM2 but do not
 contain a TIM2 signature. They stay out of the usable image catalog and appear
@@ -139,7 +144,7 @@ ISO -> ISO9660 -> DATA.BIN -> VFI/PCK -> format decoders -> OPFS
 ```
 
 The UI is written in TypeScript without a UI framework. Three.js renders 3D
-assets. Movie and stage-preview decoding use a custom libav.js/FFmpeg
+assets. Movie and IPC still decoding use a custom libav.js/FFmpeg
 WebAssembly build, while Mediabunny provides the media container export path.
 
 | Path | Role |

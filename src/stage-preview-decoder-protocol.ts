@@ -11,8 +11,8 @@ export interface DecodedStagePreview {
     type: "decoded";
     requestId: number;
     generation: number;
-    width: 256;
-    height: 256;
+    width: number;
+    height: number;
     rgba: ArrayBuffer;
 }
 
@@ -42,8 +42,10 @@ export function isStagePreviewDecoderResponse(
         || !Number.isSafeInteger(response.generation))
         return false;
     if (response.type === "decoded")
-        return response.width === 256 && response.height === 256
-            && response.rgba instanceof ArrayBuffer;
+        return Number.isSafeInteger(response.width) && response.width! > 0
+            && Number.isSafeInteger(response.height) && response.height! > 0
+            && response.rgba instanceof ArrayBuffer
+            && response.rgba.byteLength === response.width! * response.height! * 4;
     if (response.type === "cancelled") return true;
     return response.type === "error"
         && (response.stage === "load" || response.stage === "convert"

@@ -1,6 +1,6 @@
 /// <reference lib="webworker" />
 
-import { ipcToIpum } from "./vendor/extract/index.ts";
+import { inspectIpc, ipcToIpum } from "./vendor/extract/index.ts";
 import type {
     StagePreviewDecodeError,
     StagePreviewDecodeRequest,
@@ -128,7 +128,10 @@ scope.onmessage = (event: MessageEvent<unknown>) => {
 
 async function decode(request: StagePreviewDecodeRequest): Promise<void> {
     let ipum: Uint8Array;
+    let width: number;
+    let height: number;
     try {
+        ({ width, height } = inspectIpc(new Uint8Array(request.ipc), request.path));
         ipum = ipcToIpum(new Uint8Array(request.ipc), request.path);
     } catch (cause) {
         throw new DecodeError("convert", cause);
@@ -195,9 +198,9 @@ async function decode(request: StagePreviewDecodeRequest): Promise<void> {
         if (decoded.length !== 1)
             throw new DecodeError("decode", `IPU produced ${decoded.length} frames; expected 1`);
         const source = decoded[0]!;
-        if (source.width !== 256 || source.height !== 256
+        if (source.width !== width || source.height !== height
             || source.format !== av.AV_PIX_FMT_YUV420P
-            || source.data.byteLength !== 256 * 256 * 3 / 2)
+            || source.data.byteLength !== width * height * 3 / 2)
             throw new DecodeError("decode", `unexpected IPU frame ${source.width}x${source.height}, format ${source.format}, ${source.data.byteLength} bytes`);
         const rgba = ae3ColumnMajorI420ToRgba(source.data, source.width, source.height);
         const rgbaBuffer = rgba.buffer as ArrayBuffer;
@@ -206,8 +209,8 @@ async function decode(request: StagePreviewDecodeRequest): Promise<void> {
             type: "decoded",
             requestId: request.requestId,
             generation: request.generation,
-            width: 256,
-            height: 256,
+            width,
+            height,
             rgba: rgbaBuffer,
         }, [rgbaBuffer]);
     } finally {

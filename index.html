@@ -29,6 +29,8 @@
         <button id="tab-images" class="tab" title="TIM2 textures and sprite sheets from every game package">IMAGES</button>
         <button id="tab-stage-previews" class="tab"
           title="Warpgate stage stills and title art from stages.bin">STAGES</button>
+        <button id="tab-extras" class="tab"
+          title="Shop gallery, monkey stage pictures, monkey book, cutscene, and effect files">EXTRAS</button>
         <button id="tab-models" class="tab" title="I3D models, skeletal animation, textures, and collision meshes">3D</button>
         <button id="tab-report" class="tab"
           title="Generate a reproducible compatibility report for this disc build">REPORT</button>
@@ -89,6 +91,17 @@
           <select id="stage-preview-source"></select>
         </div>
         <ul id="stage-preview-list" aria-label="Stage previews"></ul>
+      </div>
+      <div id="extras-view" hidden>
+        <div class="source-filter">
+          <label class="search-label" for="extras-collection">COLLECTION</label>
+          <select id="extras-collection"></select>
+        </div>
+        <label class="search-label" for="extras-search">FILTER
+          <strong id="extras-count">—</strong></label>
+        <input id="extras-search" type="search" placeholder="name, title, caption, source"
+          spellcheck="false" autocomplete="off" />
+        <ul id="extras-list" aria-label="Items in this collection"></ul>
       </div>
       <div id="modelview" hidden>
         <label class="search-label" for="model-search">FILTER 3D ASSETS</label>
@@ -508,6 +521,36 @@
               <span>RECONNECT THE SAME ISO</span>
             </label>
           </div>
+        </div>
+      </section>
+      <section id="extras-main" hidden>
+        <header id="extras-head">
+          <div>
+            <h2 id="extras-title">EXTRAS</h2>
+            <p id="extras-description"></p>
+          </div>
+          <div id="extras-actions">
+            <button id="extras-export" type="button" disabled>PNG</button>
+            <button id="extras-export-source" type="button" disabled>ORIGINAL .TM2</button>
+            <button id="extras-export-all" type="button"
+              title="Export every picture in this collection" disabled>ALL PNG (.ZIP)</button>
+          </div>
+        </header>
+        <div id="extras-workspace" hidden>
+          <section id="extras-display" aria-label="Selected item">
+            <canvas id="extras-canvas" hidden></canvas>
+            <audio id="extras-audio" controls hidden></audio>
+            <ol id="extras-cues" aria-label="Captions"></ol>
+            <p id="extras-state" aria-live="polite" hidden></p>
+            <label id="extras-iso-pick-audio" for="extras-iso" class="extras-pick" hidden>RECONNECT THE SAME ISO</label>
+          </section>
+          <aside id="extras-inspector" aria-label="Item details"></aside>
+        </div>
+        <div id="extras-setup">
+          <p id="extras-setup-status" aria-live="polite"></p>
+          <progress id="extras-progress" max="1" hidden></progress>
+          <label id="extras-iso-pick" for="extras-iso" class="extras-pick" hidden>RECONNECT THE SAME ISO</label>
+          <input id="extras-iso" type="file" accept=".iso,application/x-iso9660-image" hidden />
         </div>
       </section>
       <section id="model-main" hidden>
