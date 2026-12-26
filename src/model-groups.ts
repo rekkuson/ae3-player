@@ -100,6 +100,22 @@ function groupEntries(entry: VfiEntry, group: number, assets: readonly NestedAss
     return out;
 }
 
+async function scanContainer(vfi: Vfi, entry: VfiEntry): Promise<ModelEntry[]> {
+    const out: ModelEntry[] = [];
+    let slot = 0;
+    let assets: NestedAsset[] = [];
+    for await (const asset of readNestedAssets(vfi, entry)) {
+        if (asset.slot !== null && asset.slot !== slot) {
+            out.push(...groupEntries(entry, slot, assets, true));
+            slot = asset.slot;
+            assets = [];
+        }
+        assets.push(asset);
+    }
+    out.push(...groupEntries(entry, slot, assets, MONKEY_BOOK.test(entry.path)));
+    return out;
+}
+
 export async function scanModelGroups(
     vfi: Vfi, progress: (done: number, total: number, path: string) => void = () => {},
 ): Promise<ModelEntry[]> {
@@ -108,17 +124,13 @@ export async function scanModelGroups(
     const out: ModelEntry[] = [];
     for (const [index, entry] of entries.entries()) {
         progress(index, entries.length, entry.path);
-        let slot = 0;
-        let assets: NestedAsset[] = [];
-        for await (const asset of readNestedAssets(vfi, entry)) {
-            if (asset.slot !== null && asset.slot !== slot) {
-                out.push(...groupEntries(entry, slot, assets, true));
-                slot = asset.slot;
-                assets = [];
-            }
-            assets.push(asset);
+        try {
+            out.push(...await scanContainer(vfi, entry));
+        } catch (error) {
+            /* A failed read of the ISO ends the scan; an unknown layout does not. */
+            if (error instanceof DOMException) throw error;
+            console.warn(`${entry.path} was left out of the 3D catalog`, error);
         }
-        out.push(...groupEntries(entry, slot, assets, MONKEY_BOOK.test(entry.path)));
     }
     progress(entries.length, entries.length, "done");
     return out;

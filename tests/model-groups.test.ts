@@ -97,3 +97,12 @@ test("model groups: container keys keep whole-file and grouped ids apart", () =>
     assert.equal(modelContainerKey("00000020-direct"), "00000020");
     assert.equal(modelContainerKey("00000020-g12-3"), "00000020-g12");
 });
+
+test("model groups: an unknown layout is skipped, but a failed ISO read is not", async t => {
+    const warn = t.mock.method(console, "warn", () => {});
+    assert.deepEqual(await scanModelGroups(makeVfi(BOOK.subarray(0, BOOK.length - 1))), []);
+    assert.equal(warn.mock.callCount(), 1);
+    const vfi = makeVfi(BOOK);
+    vfi.src.read = async () => { throw new DOMException("gone", "NotReadableError"); };
+    await assert.rejects(scanModelGroups(vfi), /gone/);
+});
