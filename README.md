@@ -69,14 +69,14 @@ A full byte comparison found their 3,919,091,712-byte `DATA.BIN` archives
 identical; the PAL inventory below applies to those two images, not every
 build with that serial. Playback checks used PAL retail.
 
-Japanese-demo and Korean-retail observations below are retained from checks
-using [`ae3-sdk` revision `5b2207e3580ae4cc1d588641f4fe3f898350e501`](https://github.com/pxdl/ae3-sdk/commit/5b2207e3580ae4cc1d588641f4fe3f898350e501).
+Korean-retail observations below are retained from checks using [`ae3-sdk` revision `5b2207e3580ae4cc1d588641f4fe3f898350e501`](https://github.com/pxdl/ae3-sdk/commit/5b2207e3580ae4cc1d588641f4fe3f898350e501).
 
 | Build | Images | Effects | FMV |
 | --- | --- | --- | --- |
 | US retail (`SCUS_975.01`) | Tested: 11,961 textures / 11,980 pictures | Tested: 101 banks | Tested: 22/22 inspected |
-| Japanese retail (`SCPS_150.96`) | Tested: 12,304 textures / 12,325 pictures; 6 declared entries without TIM2 signatures listed | Untested | Untested |
-| Japanese demo (`PCPX_966.57`) | Tested: 3,577 textures / 3,586 pictures; 22 declared entries without TIM2 signatures listed | Untested | Untested |
+| Japanese retail (`SCPS_150.96`) | Tested: 12,304 textures / 12,325 pictures; 6 declared entries without TIM2 signatures listed | Tested: 101 banks | Tested: 22/22 inspected |
+| Japanese demo (`PCPX_966.57`) | Tested: 3,577 textures / 3,586 pictures; 22 declared entries without TIM2 signatures listed | Tested: 20 banks | Tested: 6/6 inspected |
+| US demo (`SCUS_975.48`) | Tested: 2,613 textures / 2,617 pictures | Tested: 15 banks | Tested: 6/6 inspected |
 | Korean retail (`SCKA_200.62`) | Untested | Tested: 101 banks; `boss_specter` inspected | Untested |
 | PAL retail (`SCES_536.42`) | Tested: 25,503 textures / 25,530 pictures; 4 declared non-TIM2 members listed | Tested: 505 banks across 5 languages | Tested: 22 movies / 50 localized caption pairs |
 | PAL beta (2006-02-21; `SCES_536.42`) | Same verified asset archive as retail | Same verified asset archive as retail | 22 movies / 50 localized caption pairs independently inspected |
