@@ -11,6 +11,7 @@
 import type { DisplayClock } from "./timeline.ts";
 
 export const RATE = 48000;
+const LATENCY_SETTLE_S = 2;
 export const VOICE_STATE_SIZE = 12;
 
 export const VoiceField = {
@@ -99,6 +100,7 @@ export class WorkletPlayer {
     onsnapshot: ((s: Snapshot) => void) | null = null;
     onended: (() => void) | null = null;
     onerror: ((msg: string) => void) | null = null;
+    private settledLatency: number | null = null;
     private pendingLoad: { resolve: (r: LoadResult) => void;
                            reject: (e: Error) => void } | null = null;
 
@@ -242,14 +244,21 @@ export class WorkletPlayer {
         this.node.port.postMessage({ t: "set", key, value });
     }
 
+    /* Firefox can deadlock the whole page when outputLatency is read while the
+     * audio device is still starting, so read it once, after it has settled. */
+    private latency(): number {
+        if (this.settledLatency === null && this.ctx.currentTime >= LATENCY_SETTLE_S)
+            this.settledLatency = this.ctx.outputLatency || this.ctx.baseLatency || 0;
+        return this.settledLatency ?? this.ctx.baseLatency ?? 0;
+    }
+
     /** Latency-compensated absolute sample position -- what the speaker is
      *  playing NOW. While paused or seeking the raw position is truthful. */
     heardPos(): number {
         const s = this.snap;
         if (!s) return 0;
         if (!s.playing || s.seeking) return s.pos;
-        const lat = this.ctx.outputLatency || this.ctx.baseLatency || 0;
-        const speakerFrame = (this.ctx.currentTime - lat) * RATE;
+        const speakerFrame = (this.ctx.currentTime - this.latency()) * RATE;
         const p = s.pos - s.ctxFrame + speakerFrame;
         return Math.min(Math.max(p, 0), s.pos);
     }
