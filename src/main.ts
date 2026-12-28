@@ -3871,7 +3871,7 @@ async function performDiscReset(): Promise<void> {
     sLoading = false;
     sBusy = false;
     sExtracting = false;
-    sViz = null;
+    sViz?.set(null, sTrim);
 
     seCatalog = null;
     seCatalogRequest = null;
